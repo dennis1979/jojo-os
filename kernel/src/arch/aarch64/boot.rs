@@ -12,6 +12,12 @@ _start:
     and x0, x0, #0xff
     cbnz x0, .Lpark
 
+    // Enable FP/SIMD (NEON) in EL1 & EL0 (CPACR_EL1.FPEN = 0b11)
+    mrs x0, cpacr_el1
+    orr x0, x0, #(3 << 20)
+    msr cpacr_el1, x0
+    isb
+
     // Initialize 64 KiB kernel stack
     adrp x0, __stack_top
     add  x0, x0, :lo12:__stack_top
