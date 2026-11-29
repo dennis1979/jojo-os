@@ -58,6 +58,23 @@ SECTIONS
     . = ALIGN(4096);
     __user_stack_end = .;
 
+    /* Dedicated per-slice isolated data pages (each 4 KiB aligned for separate TTBR0_EL1) */
+    . = ALIGN(4096);
+    __slice_a_start = .;
+    .slice_a_data : {
+        KEEP(*(.slice_a_data .slice_a_data.*))
+    }
+    . = ALIGN(4096);
+    __slice_a_end = .;
+
+    . = ALIGN(4096);
+    __slice_b_start = .;
+    .slice_b_data : {
+        KEEP(*(.slice_b_data .slice_b_data.*))
+    }
+    . = ALIGN(4096);
+    __slice_b_end = .;
+
     /* Dedicated EL1 kernel stack (EL1 RW only + NX) */
     . = ALIGN(4096);
     __stack_bottom = .;

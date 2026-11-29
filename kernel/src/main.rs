@@ -10,17 +10,27 @@ use core::panic::PanicInfo;
 
 use arch::aarch64::boot::{current_el, shutdown};
 use arch::aarch64::exceptions::{
-    el0_syscall, init_exceptions, run_in_el0, EL0_EXIT_MEMORY_FAULT, EL0_EXIT_OK,
-    EL0_EXIT_PRIVILEGE_FAULT, RET_ALLOW, RET_DENY, SYS_BUTLER_OBSERVE_BLIND, SYS_EXIT,
-    SYS_NET_FETCH_UNTRUSTED, SYS_NET_SEND_EXTERNAL, SYS_VAULT_READ_CONFIDENTIAL,
+    el0_syscall, init_exceptions, run_in_el0, run_in_el0_with_space, EL0_EXIT_MEMORY_FAULT,
+    EL0_EXIT_OK, EL0_EXIT_PRIVILEGE_FAULT, RET_ALLOW, RET_DENY, SYS_BUTLER_OBSERVE_BLIND,
+    SYS_EXIT, SYS_NET_FETCH_UNTRUSTED, SYS_NET_SEND_EXTERNAL, SYS_VAULT_READ_CONFIDENTIAL,
 };
-use arch::aarch64::mmu::init_mmu;
+use arch::aarch64::mmu::{init_mmu, AddressSpace};
 use arch::aarch64::uart::Uart;
 use crypto::ed25519_verify;
 use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 
 /// Simulated secret residing strictly inside EL1-only kernel Vault memory.
 static KERNEL_VAULT_SECRET: u64 = 0xDEAD_BEEF_CAFE_BABE;
+
+#[repr(align(4096))]
+#[allow(dead_code)]
+struct SlicePage(u64);
+
+#[link_section = ".slice_a_data"]
+static mut SLICE_A_DATA: SlicePage = SlicePage(0xAAAA_1111_2222_3333);
+
+#[link_section = ".slice_b_data"]
+static mut SLICE_B_DATA: SlicePage = SlicePage(0xBBBB_4444_5555_6666);
 
 #[repr(align(4096))]
 #[allow(dead_code)]
@@ -60,11 +70,11 @@ extern "C" fn el0_rogue_escalation_demo(_arg: usize) -> ! {
     loop {}
 }
 
-/// Real unprivileged EL0 rogue task: tries to directly read EL1-only Vault RAM across MMU boundary!
+/// Real unprivileged EL0 task: reads `target_addr` (succeeds for own slice, MMU-faults for EL1 or other slices).
 #[link_section = ".user_text"]
-extern "C" fn el0_rogue_memory_read_demo(secret_addr: usize) -> ! {
+extern "C" fn el0_memory_read_probe(target_addr: usize) -> ! {
     unsafe {
-        let _stolen = core::ptr::read_volatile(secret_addr as *const u64);
+        let _val = core::ptr::read_volatile(target_addr as *const u64);
     }
     el0_syscall(SYS_EXIT);
     loop {}
@@ -152,10 +162,28 @@ fn run_boot_selftest() {
         "[boot] Test 3: Rogue EL0 direct memory read of EL1 Vault secret @ 0x{:08x}...",
         secret_addr
     );
-    let status3 = run_in_el0(el0_rogue_memory_read_demo, el0_stack_top(), secret_addr);
+    let status3 = run_in_el0(el0_memory_read_probe, el0_stack_top(), secret_addr);
     assert_eq!(status3, EL0_EXIT_MEMORY_FAULT);
 
-    kprintln!("[boot] ALL HARDWARE DEFENSES VERIFIED (EL0 SVC + Privilege Trap + MMU W^X Isolation).");
+    let slice_a_addr = core::ptr::addr_of!(SLICE_A_DATA) as usize;
+    let slice_b_addr = core::ptr::addr_of!(SLICE_B_DATA) as usize;
+    kprintln!(
+        "[boot] Test 4A: SliceA (ASID=1) reading its OWN private page @ 0x{:08x}...",
+        slice_a_addr
+    );
+    let status4a =
+        run_in_el0_with_space(AddressSpace::SliceA, el0_memory_read_probe, el0_stack_top(), slice_a_addr);
+    assert_eq!(status4a, EL0_EXIT_OK);
+
+    kprintln!(
+        "[boot] Test 4B: SliceA (ASID=1) cross-slice read of SliceB (ASID=2) @ 0x{:08x}...",
+        slice_b_addr
+    );
+    let status4b =
+        run_in_el0_with_space(AddressSpace::SliceA, el0_memory_read_probe, el0_stack_top(), slice_b_addr);
+    assert_eq!(status4b, EL0_EXIT_MEMORY_FAULT);
+
+    kprintln!("[boot] ALL HARDWARE DEFENSES VERIFIED (Ed25519 + EL0 SVC + Privilege Trap + Per-Slice TTBR0/ASID).");
 }
 
 fn print_menu(sandbox: &KernelSandbox) {
@@ -172,6 +200,7 @@ fn print_menu(sandbox: &KernelSandbox) {
     kprintln!(" [7] run real EL0 sandbox via SVC #0   [Hardware EL0->EL1]");
     kprintln!(" [8] run rogue EL0 privilege attack    [SCTLR_EL1 Trap]");
     kprintln!(" [9] run rogue EL0 Vault memory attack [MMU Data Abort]");
+    kprintln!(" [a] run cross-slice SliceA->SliceB    [TTBR0/ASID Isolation]");
     kprintln!(" [r] reset ephemeral sandbox");
     kprintln!(" [q] PSCI shutdown QEMU");
     kprint!("jojo-el1> ");
@@ -181,7 +210,7 @@ fn print_menu(sandbox: &KernelSandbox) {
 pub extern "C" fn kmain() -> ! {
     kprintln!();
     kprintln!("================================================================");
-    kprintln!("  JoJo Microkernel v0.3 (aarch64 / MMU W^X + EL1/EL0 Isolation)");
+    kprintln!("  JoJo Microkernel v0.4 (aarch64 / Ed25519 + Per-Slice TTBR0/ASID)");
     kprintln!("================================================================");
     kprintln!("[boot] CPU Exception Level : EL{}", current_el());
     kprintln!("[boot] Console             : PL011 UART @ 0x0900_0000");
@@ -190,7 +219,7 @@ pub extern "C" fn kmain() -> ! {
     kprintln!("[boot] Exception Vectors   : VBAR_EL1 installed (2 KiB aligned)");
 
     init_mmu();
-    kprintln!("[boot] Hardware MMU        : ENABLED (4 KiB W^X + EL1/EL0 Vault isolation)");
+    kprintln!("[boot] Hardware MMU        : ENABLED (4 KiB W^X + Per-Slice TTBR0/ASID)");
 
     run_boot_selftest();
 
@@ -239,8 +268,21 @@ pub extern "C" fn kmain() -> ! {
             }
             b'9' => {
                 let secret_addr = core::ptr::addr_of!(KERNEL_VAULT_SECRET) as usize;
-                let st = run_in_el0(el0_rogue_memory_read_demo, el0_stack_top(), secret_addr);
+                let st = run_in_el0(el0_memory_read_probe, el0_stack_top(), secret_addr);
                 kprintln!("  => Rogue EL0 Vault read neutralized by MMU Data Abort (status={}).", st);
+            }
+            b'a' | b'A' => {
+                let slice_b_addr = core::ptr::addr_of!(SLICE_B_DATA) as usize;
+                let st = run_in_el0_with_space(
+                    AddressSpace::SliceA,
+                    el0_memory_read_probe,
+                    el0_stack_top(),
+                    slice_b_addr,
+                );
+                kprintln!(
+                    "  => Cross-slice SliceA->SliceB read blocked by TTBR0/ASID (status={}).",
+                    st
+                );
             }
             b'r' | b'R' => {
                 sandbox.reset();
@@ -250,7 +292,7 @@ pub extern "C" fn kmain() -> ! {
                 kprintln!("[kernel] Issuing PSCI SYSTEM_OFF...");
                 shutdown();
             }
-            _ => kprintln!("  => Unknown key. Press 1-9, r, or q."),
+            _ => kprintln!("  => Unknown key. Press 1-9, a, r, or q."),
         }
     }
 }

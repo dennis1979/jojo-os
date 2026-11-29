@@ -198,12 +198,26 @@ pub fn init_exceptions() {
     }
 }
 
-/// Drop hardware privilege from EL1 -> EL0, run `entry(arg0)` with `user_sp`, and return exit code.
-pub fn run_in_el0(entry: extern "C" fn(usize) -> !, user_sp: usize, arg0: usize) -> i64 {
-    unsafe {
+/// Drop hardware privilege from EL1 -> EL0 inside a dedicated `TTBR0_EL1` + ASID address space,
+/// run `entry(arg0)` with `user_sp`, and always restore `AddressSpace::Kernel` upon return.
+pub fn run_in_el0_with_space(
+    space: crate::arch::aarch64::mmu::AddressSpace,
+    entry: extern "C" fn(usize) -> !,
+    user_sp: usize,
+    arg0: usize,
+) -> i64 {
+    crate::arch::aarch64::mmu::switch_address_space(space);
+    let status = unsafe {
         (*ACTIVE_EL0_SANDBOX.0.get()).reset();
         run_in_el0_asm(entry as usize, user_sp, arg0)
-    }
+    };
+    crate::arch::aarch64::mmu::switch_address_space(crate::arch::aarch64::mmu::AddressSpace::Kernel);
+    status
+}
+
+/// Convenience wrapper running in `AddressSpace::SliceA`.
+pub fn run_in_el0(entry: extern "C" fn(usize) -> !, user_sp: usize, arg0: usize) -> i64 {
+    run_in_el0_with_space(crate::arch::aarch64::mmu::AddressSpace::SliceA, entry, user_sp, arg0)
 }
 
 /// Helper for EL0 code to invoke a hardware `SVC #0` syscall into EL1.
