@@ -2,6 +2,7 @@
 //! and hardware `SVC #0` syscall trap into JoJo's EL1 Policy Gate.
 
 use core::arch::{asm, global_asm};
+use core::cell::UnsafeCell;
 
 use crate::jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 use crate::kprintln;
@@ -25,6 +26,7 @@ pub const RET_DENY: i64 = -1;
 // Exit codes returned to EL1 caller of `run_in_el0`
 pub const EL0_EXIT_OK: i64 = 0;
 pub const EL0_EXIT_PRIVILEGE_FAULT: i64 = -100;
+pub const EL0_EXIT_MEMORY_FAULT: i64 = -101;
 
 #[repr(C)]
 pub struct TrapFrame {
@@ -34,11 +36,16 @@ pub struct TrapFrame {
     pub _pad: u64,
 }
 
+struct SyncSandbox(UnsafeCell<KernelSandbox>);
+unsafe impl Sync for SyncSandbox {}
+
+static ACTIVE_EL0_SANDBOX: SyncSandbox = SyncSandbox(UnsafeCell::new(KernelSandbox::new(
+    "org.jojo-os.el0-expense-agent",
+    true,
+)));
+
 #[no_mangle]
 static mut EL1_RETURN_CTX: [u64; 14] = [0; 14];
-
-static mut ACTIVE_EL0_SANDBOX: KernelSandbox =
-    KernelSandbox::new("org.jojo-os.el0-expense-agent", true);
 
 global_asm!(
     r#"
@@ -137,7 +144,7 @@ __unhandled_exception:
     bl   unhandled_exception_handler
     b    .
 
-// i64 run_in_el0_asm(usize entry, usize user_sp)
+// i64 run_in_el0_asm(usize entry, usize user_sp, usize arg0)
 .global run_in_el0_asm
 run_in_el0_asm:
     adrp x9, EL1_RETURN_CTX
@@ -156,6 +163,7 @@ run_in_el0_asm:
     msr  elr_el1, x0
     mov  x10, #0x3c0
     msr  spsr_el1, x10
+    mov  x0, x2
     isb
     eret
 
@@ -178,7 +186,7 @@ return_from_el0_asm:
 
 extern "C" {
     static __exception_vectors: u8;
-    fn run_in_el0_asm(entry: usize, user_sp: usize) -> i64;
+    fn run_in_el0_asm(entry: usize, user_sp: usize, arg0: usize) -> i64;
     fn return_from_el0_asm(exit_code: i64) -> !;
 }
 
@@ -190,11 +198,11 @@ pub fn init_exceptions() {
     }
 }
 
-/// Drop hardware privilege from EL1 -> EL0, run `entry` with `user_sp`, and return exit code.
-pub fn run_in_el0(entry: extern "C" fn() -> !, user_sp: usize) -> i64 {
+/// Drop hardware privilege from EL1 -> EL0, run `entry(arg0)` with `user_sp`, and return exit code.
+pub fn run_in_el0(entry: extern "C" fn(usize) -> !, user_sp: usize, arg0: usize) -> i64 {
     unsafe {
-        ACTIVE_EL0_SANDBOX.reset();
-        run_in_el0_asm(entry as usize, user_sp)
+        (*ACTIVE_EL0_SANDBOX.0.get()).reset();
+        run_in_el0_asm(entry as usize, user_sp, arg0)
     }
 }
 
@@ -249,7 +257,7 @@ extern "C" fn el0_sync_handler(tf: &mut TrapFrame) {
 
         let ret_code = match mapped {
             Some(sc) => {
-                let (risk, dec) = unsafe { ACTIVE_EL0_SANDBOX.evaluate(sc) };
+                let (risk, dec) = unsafe { (*ACTIVE_EL0_SANDBOX.0.get()).evaluate(sc) };
                 kprintln!("  [EL1<-EL0 SVC #{}] [{:?}] {:?}", sys_num, risk, dec);
                 match dec {
                     Decision::Allow(_) => RET_ALLOW,
@@ -269,13 +277,25 @@ extern "C" fn el0_sync_handler(tf: &mut TrapFrame) {
         return;
     }
 
-    // Any non-SVC synchronous exception from EL0 (e.g., illegal privileged register access)
+    // EC == 0x24 -> Data Abort from Lower EL (EL0 violated MMU page permissions!)
+    if ec == 0x24 {
+        kprintln!(
+            "  [EL1 MMU FAULT] EL0 memory isolation violation! EC=0x24 FAR_EL1=0x{:016x} ELR_EL1=0x{:016x}",
+            far,
+            tf.elr_el1
+        );
+        kprintln!("  [EL1 MMU FAULT] EL0 blocked from reading EL1-only Vault memory; rogue sandbox killed.");
+        unsafe {
+            return_from_el0_asm(EL0_EXIT_MEMORY_FAULT);
+        }
+    }
+
+    // Any other synchronous exception from EL0 (e.g., illegal privileged register access)
     kprintln!(
-        "  [EL1 TRAP] Hardware privilege violation in EL0! EC=0x{:02x} ESR_EL1=0x{:016x} ELR_EL1=0x{:016x} FAR_EL1=0x{:016x}",
+        "  [EL1 TRAP] Hardware privilege violation in EL0! EC=0x{:02x} ESR_EL1=0x{:016x} ELR_EL1=0x{:016x}",
         ec,
         esr,
-        tf.elr_el1,
-        far
+        tf.elr_el1
     );
     kprintln!("  [EL1 TRAP] Rogue EL0 sandbox killed; kernel integrity intact.");
     unsafe {
@@ -287,14 +307,17 @@ extern "C" fn el0_sync_handler(tf: &mut TrapFrame) {
 extern "C" fn unhandled_exception_handler() -> ! {
     let esr: u64;
     let elr: u64;
+    let far: u64;
     unsafe {
         asm!("mrs {}, esr_el1", out(reg) esr, options(nomem, nostack));
         asm!("mrs {}, elr_el1", out(reg) elr, options(nomem, nostack));
+        asm!("mrs {}, far_el1", out(reg) far, options(nomem, nostack));
     }
     kprintln!(
-        "\n[KERNEL EXCEPTION] Unhandled exception: ESR_EL1=0x{:016x} ELR_EL1=0x{:016x}",
+        "\n[KERNEL EXCEPTION] Unhandled exception: ESR_EL1=0x{:016x} ELR_EL1=0x{:016x} FAR_EL1=0x{:016x}",
         esr,
-        elr
+        elr,
+        far
     );
     crate::arch::aarch64::boot::shutdown();
 }
