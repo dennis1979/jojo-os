@@ -1,5 +1,7 @@
 # JoJo — 新一代 AI 作業系統架構設計草案（Architecture RFC）
 
+[English](architecture-rfc.en.md) | 繁體中文
+
 > **文件狀態**：Draft v0.1  
 > **核心目標**：針對 AI 時代的作業系統需求，建立「預設封閉、不可變、能力隔離、開源可驗證」的底層架構，同時降低人為操作失誤與 AI 提示詞注入（Prompt Injection）造成的資安風險。
 

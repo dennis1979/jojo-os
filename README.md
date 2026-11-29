@@ -1,5 +1,7 @@
 # JoJo (`jojo-os`)
 
+[English](README.en.md) | 繁體中文
+
 > **Sealed yet User-Owned**：面向 AI 時代的新一代作業系統架構草案、Capability Manifest 規格與安全隔離最小原型。
 
 傳統作業系統建立在「人類是可信任操作者，程式只是人類意志延伸」的假設之上。當操作主體轉變為機率性的 AI Agent、軟體大量由 AI 自動生成時，**人為誤操作、惡意程式碼與提示詞注入（Prompt Injection）**會讓傳統身分制權限模型全面失效。
