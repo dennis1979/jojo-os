@@ -1,0 +1,59 @@
+{
+  "manifest_version": "1.0",
+  "id": "org.jojo-os.expense-agent",
+  "version": "1.2.0",
+  "execution_mode": "autonomous_agent",
+  "visibility_tier": "on_demand",
+  "artifact_sha256": "f0e1d2c3b4a5968778695a4b3c2d1e0f1234567890abcdef1234567890abcdef",
+  "attestations": [
+    {
+      "auditor_id": "auditor.open-sec-alliance.org",
+      "transparency_log_id": "tlog-2026-000910",
+      "checks_passed": [
+        "reproducible_build",
+        "static_syscall_verification",
+        "adversarial_prompt_injection_fuzz",
+        "memory_isolation_audit"
+      ],
+      "signature": "sig_ed25519_expense_alliance_verified_001"
+    },
+    {
+      "auditor_id": "auditor.redteam-lab.io",
+      "transparency_log_id": "tlog-2026-000911",
+      "checks_passed": [
+        "static_syscall_verification",
+        "adversarial_prompt_injection_fuzz"
+      ],
+      "signature": "sig_ed25519_expense_redteam_verified_002"
+    }
+  ],
+  "capabilities": {
+    "vault_mounts": [
+      {
+        "path": "/vault/finance/receipts",
+        "access": "read",
+        "sensitivity": "confidential"
+      },
+      {
+        "path": "/vault/work/expense-drafts",
+        "access": "read_write",
+        "sensitivity": "internal"
+      }
+    ],
+    "network_egress": [
+      "mail.company.example",
+      "vendor-invoices.example"
+    ],
+    "allowed_syscalls": [
+      "vault.read",
+      "vault.write",
+      "net.fetch_untrusted",
+      "net.send_external"
+    ],
+    "max_risk_level": "L2"
+  },
+  "taint_policy": {
+    "block_egress_when_confidential_and_untrusted": true,
+    "require_trusted_ui_for_l2": true
+  }
+}

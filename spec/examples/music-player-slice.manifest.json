@@ -1,0 +1,49 @@
+{
+  "manifest_version": "1.0",
+  "id": "org.jojo-os.music-player",
+  "version": "1.0.0",
+  "execution_mode": "human_oaas_slice",
+  "visibility_tier": "blind",
+  "artifact_sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
+  "attestations": [
+    {
+      "auditor_id": "auditor.open-sec-alliance.org",
+      "transparency_log_id": "tlog-2026-000841",
+      "checks_passed": [
+        "reproducible_build",
+        "static_syscall_verification",
+        "memory_isolation_audit"
+      ],
+      "signature": "sig_ed25519_music_alliance_verified_001"
+    },
+    {
+      "auditor_id": "auditor.community-verify.net",
+      "transparency_log_id": "tlog-2026-000842",
+      "checks_passed": [
+        "reproducible_build",
+        "static_syscall_verification"
+      ],
+      "signature": "sig_ed25519_music_community_verified_002"
+    }
+  ],
+  "capabilities": {
+    "vault_mounts": [
+      {
+        "path": "/vault/media/music",
+        "access": "read",
+        "sensitivity": "public"
+      }
+    ],
+    "network_egress": [],
+    "allowed_syscalls": [
+      "vault.read",
+      "ui.audio_out",
+      "ui.display_render"
+    ],
+    "max_risk_level": "L0"
+  },
+  "taint_policy": {
+    "block_egress_when_confidential_and_untrusted": true,
+    "require_trusted_ui_for_l2": true
+  }
+}

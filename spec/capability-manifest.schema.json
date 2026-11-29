@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jojo-os.local/spec/capability-manifest.schema.json",
+  "title": "JoJo Capability Manifest",
+  "description": "Declarative capability and security attestation manifest required before loading any OaaS slice or AI agent module.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "id",
+    "version",
+    "execution_mode",
+    "visibility_tier",
+    "artifact_sha256",
+    "attestations",
+    "capabilities",
+    "taint_policy"
+  ],
+  "properties": {
+    "manifest_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$",
+      "description": "Reverse-DNS unique identifier (e.g., org.example.music-slice)."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "execution_mode": {
+      "type": "string",
+      "enum": ["autonomous_agent", "human_oaas_slice"],
+      "description": "Autonomous headless AI module or human-facing semi-closed OaaS slice."
+    },
+    "visibility_tier": {
+      "type": "string",
+      "enum": ["blind", "on_demand", "copilot"],
+      "description": "How much of this slice's UI/input the background AI butler is permitted to observe."
+    },
+    "artifact_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "SHA-256 hash of the reproducible, immutable Wasm/MicroVM image."
+    },
+    "attestations": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Independent third-party automated auditor ('ruthless third-party') behavioral attestations.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["auditor_id", "transparency_log_id", "checks_passed", "signature"],
+        "properties": {
+          "auditor_id": { "type": "string", "minLength": 3 },
+          "transparency_log_id": { "type": "string", "minLength": 6 },
+          "checks_passed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "reproducible_build",
+                "static_syscall_verification",
+                "adversarial_prompt_injection_fuzz",
+                "memory_isolation_audit"
+              ]
+            },
+            "minItems": 2
+          },
+          "signature": { "type": "string", "minLength": 16 }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vault_mounts", "network_egress", "allowed_syscalls", "max_risk_level"],
+      "properties": {
+        "vault_mounts": {
+          "type": "array",
+          "description": "Explicit virtual views projected from the encrypted Personal Data Vault.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "access", "sensitivity"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^/vault/[a-zA-Z0-9/_-]+$"
+              },
+              "access": {
+                "type": "string",
+                "enum": ["read", "read_write"]
+              },
+              "sensitivity": {
+                "type": "string",
+                "enum": ["public", "internal", "confidential"]
+              }
+            }
+          }
+        },
+        "network_egress": {
+          "type": "array",
+          "description": "Allowlisted external domains (no wildcards like '*' allowed).",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$"
+          }
+        },
+        "allowed_syscalls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "vault.read",
+              "vault.write",
+              "vault.delete_snapshot",
+              "net.fetch_untrusted",
+              "net.send_external",
+              "ui.audio_out",
+              "ui.display_render",
+              "butler.observe_screen",
+              "finance.transfer"
+            ]
+          }
+        },
+        "max_risk_level": {
+          "type": "string",
+          "enum": ["L0", "L1", "L2", "L3"]
+        }
+      }
+    },
+    "taint_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["block_egress_when_confidential_and_untrusted", "require_trusted_ui_for_l2"],
+      "properties": {
+        "block_egress_when_confidential_and_untrusted": {
+          "type": "boolean",
+          "const": true
+        },
+        "require_trusted_ui_for_l2": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    }
+  }
+}
