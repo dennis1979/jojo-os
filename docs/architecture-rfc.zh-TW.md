@@ -87,8 +87,29 @@
 
 ---
 
-## 5. 本專案規格與原型對應
+## 5. 實作路線：ARM64 優先的純自研微核心策略（Option A）
+
+為避免背負數百萬行單體核心的受信任運算基（TCB）、POSIX 身分制包袱與 x86-64 歷史相容複雜度，JoJo 確立 **ARM64（`aarch64`）優先**的純自研微核心演進路線：
+
+* **共享零依賴核心邏輯（`jojo-core`，Rust `no_std`）**：將 Ed25519 驗簽、透明日誌檢查、Capability Manifest 解析、確定性 Policy Gate 與原生汙染追蹤抽成不依賴硬體與作業系統的核心函式庫。
+* **不背負 x86-64 歷史包袱**：官方聚焦現代 64 位元 `aarch64` 架構（免去 16/32/64 位元傳統開機切換與老舊晶片組相容問題），同時透過精簡的 `arch/` 抽象層保留未來社群擴充（如 `riscv64`）的空間。
+
+### 目標硬體梯隊（ARM64-First）
+
+| 梯隊 | 目標平台 | 角色與定位 |
+| :--- | :--- | :--- |
+| **Tier 0（開發與 CI 主力）** | **QEMU `aarch64` (`-M virt`)**（PL011 UART、GIC、VirtIO） | 零硬體成本 1 秒開機、自動化 CI，在 Apple Silicon Mac 上具原生指令集優勢 |
+| **Tier 1（實體參考開發板）** | **Raspberry Pi 5**（4 核 Arm Cortex-A76）等主流 ARM64 開發板 | 社群最易取得的實體硬體，驗證 OaaS 體驗切片與 Framebuffer Trusted UI |
+| **Tier 2（雲端與邊緣 MicroVM）** | **ARM64 KVM / 雲端 MicroVM**（直接沿用 Tier 0 VirtIO 驅動） | 落地成為輕量化 AI Agent 安全隔離微虛擬機 OS |
+
+### 微核心四階段演進
+* **Phase 1 — 最小可開機微核心（`jojo-kernel.elf`）**：數十 KB 裸機 ARM64 核心，在 QEMU `virt` 1 秒開機，完成 EL1 初始化、MMU 分頁隔離、PL011 序列埠與原生汙染標籤 IPC。
+* **Phase 2 — Wasm 數位卡匣與加密 Vault**：於使用者態驅動區實作精簡 VirtIO（區塊與網路），建立加密 Personal Data Vault，並整合輕量 WebAssembly（WASI）執行環境載入 OaaS 切片與 AI Agent。
+* **Phase 3 — 地端意圖引擎與微核心 Trusted UI**：由微核心直接繪製不可偽造的 Framebuffer 審批介面，搭配地端 CPU SIMD 小模型跑通意圖編譯管線。
+* **Phase 4 — 實體板與 MicroVM 落地**：推進至 Raspberry Pi 5 與 ARM64 MicroVM，不將閉源消費級 GPU／Wi-Fi 驅動塞入核心特權層（重度 GPU 算力透過受控網路閘門協作）。
+
+## 6. 本專案規格與原型對應
 
 * `spec/capability-manifest.schema.json`：Capability Manifest 正式欄位規格。
 * `spec/examples/`：人類 OaaS 切片（音樂播放器）與純 AI Agent（報銷助理）範例宣告書。
-* `prototype/`：無外部依賴的最小可執行原型，驗證 Manifest 審查、汙染追蹤、盲區隔離與 L0–L3 審批綁定。
+* `prototype/`：無外部依賴的最小可執行原型，驗證 Manifest 審查、Ed25519 驗簽與透明日誌、汙染追蹤、盲區隔離與 L0–L3 審批綁定。

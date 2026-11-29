@@ -75,3 +75,24 @@ Separates probabilistic reasoning from deterministic execution:
 
 ### 4.3 Kernel-Level Trusted UI
 L2/L3 approval cards are rendered directly by the read-only microkernel in a protected display region that neither AI agents nor OaaS slices can spoof or overlay. Every approval token is cryptographically bound to the exact SHA-256 hash of the syscall parameters, ensuring *what you see is strictly what executes*.
+
+## 5. Implementation Strategy: ARM64-First Clean-Slate Microkernel (Option A)
+
+Rather than wrapping a monolithic Linux kernel (which inherits a multi-million-line TCB and POSIX identity-based baggage) or carrying legacy x86-64 boot complexity, JoJo adopts a clean-slate **`aarch64` (ARM64)-first** microkernel strategy:
+
+* **Shared Zero-Dependency Core (`jojo-core`, Rust `no_std`)**: Encapsulates Ed25519 verification, Transparency Log checks, Capability Manifest parsing, deterministic Policy Gate, and native Taint Tracking independent of any hardware or OS.
+* **No Legacy x86-64 Support**: Officially drops x86-64 to avoid 16/32/64-bit legacy boot paths, focusing engineering effort on modern 64-bit ARM64 (`aarch64`) while keeping a thin `arch/` abstraction layer for potential future community ports (e.g., `riscv64`).
+
+### Target Hardware Tiers (ARM64-First)
+
+| Tier | Target Platform | Role |
+| :--- | :--- | :--- |
+| **Tier 0 (Primary Dev & CI)** | **QEMU `aarch64` (`-M virt`)** (PL011 UART, GIC, VirtIO) | Zero-cost 1-second boot, automated CI, native-ISA speed on Apple Silicon Macs |
+| **Tier 1 (Physical Reference Board)** | **Raspberry Pi 5** (Quad-core Arm Cortex-A76) & open-doc ARM64 SBCs | Accessible real-world hardware for OaaS slices and Framebuffer Trusted UI |
+| **Tier 2 (Cloud & Edge MicroVM)** | **ARM64 KVM / Cloud MicroVMs** (reusing Tier 0 VirtIO drivers) | Production deployment as a lightweight AI Agent isolation MicroVM OS |
+
+### Phased Kernel Roadmap
+* **Phase 1 — Minimal Bootable Microkernel (`jojo-kernel.elf`)**: Tens-of-KB bare-metal ARM64 kernel booting on QEMU `virt` with EL1 setup, MMU page isolation, PL011 UART console, and native taint-tagged IPC powered by `jojo-core`.
+* **Phase 2 — Wasm Digital Cartridges & Encrypted Vault**: User-space VirtIO drivers (block + net), encrypted Personal Data Vault, and a lightweight WebAssembly (WASI) runtime for attested OaaS slices and AI agents.
+* **Phase 3 — Local Intent Engine & Framebuffer Trusted UI**: Kernel-rendered Trusted UI for L2/L3 approvals paired with local CPU-SIMD small-model intent compilation.
+* **Phase 4 — Hardware & MicroVM Deployment**: Bring-up on Raspberry Pi 5 / ARM64 MicroVMs without bundling closed-source consumer GPU/Wi-Fi drivers into Ring 0 / EL1.
