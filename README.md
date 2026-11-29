@@ -48,7 +48,7 @@ Switch between the autonomous Expense Agent and the blind-mode OaaS Music Slice,
 python3 -m prototype.cli_sim
 ```
 
-### 3. Run the Automated Test Suite (16 Tests)
+### 3. Run the Automated Test Suite (18 Tests)
 ```bash
 python3 -m unittest discover -s prototype -v
 ```
@@ -66,12 +66,14 @@ jojo-os/
 │       ├── music-player-slice.manifest.json   # Human semi-closed OaaS music slice example
 │       └── expense-agent.manifest.json        # Autonomous AI expense agent example
 ├── prototype/
-│   ├── manifest.py                            # Manifest validator & federated auditor quorum
+│   ├── crypto.py                              # Zero-dep RFC 8032 Ed25519 & Transparency Log
+│   ├── manifest.py                            # Manifest validator, Ed25519 keyring & quorum
 │   ├── policy_gate.py                         # Deterministic policy gate, taint tracking, L0-L3
 │   ├── auditor.py                             # Automated static AST verifier & red-team fuzzer
 │   ├── cli_sim.py                             # Interactive CLI simulator & --demo mode
+│   ├── test_crypto.py                         # RFC 8032 Ed25519 & Transparency Log tests
 │   ├── test_prototype.py                      # Manifest & policy gate unit tests
-│   ├── test_auditor.py                        # End-to-end federated auditor tests
+│   ├── test_auditor.py                        # End-to-end federated auditor & forgery tests
 │   └── test_cli_sim.py                        # CLI simulator automated tests
 ├── CONTRIBUTING.md                            # Contribution guidelines
 ├── LICENSE                                    # MIT License
@@ -82,7 +84,8 @@ jojo-os/
 ## Roadmap
 
 * [x] **v0.1 Concept & Prototype**: Three-stage Architecture RFC, Capability Manifest schema, deterministic taint-tracking policy gate, automated third-party auditor prototype, and interactive CLI simulator.
-* [ ] **v0.2 Real Cryptography & Restricted Runtime**: Upgrade simulated signatures to Ed25519 + public Transparency Logs, and enforce capability isolation via WebAssembly (WASI) instead of Python AST.
+* [x] **v0.2a Real Cryptography & Transparency Log**: Upgraded to zero-dependency RFC 8032 Ed25519 signatures, auditor public-key ring verification, and an append-only hash-chained Transparency Log.
+* [ ] **v0.2b Restricted Wasm Runtime**: Enforce capability isolation via WebAssembly (WASI) instead of Python AST.
 * [ ] **v0.3 Local-First Intent Compiler**: Connect a local small LLM to compile natural language into Typed Action Plans with deterministic policy pre-checks and Dry-Run diffs.
 * [ ] **v0.4 Lightweight OaaS Slice Runtime**: Prototype millisecond-boot read-only OaaS slices and scoped Vault mounts on MicroVM / minimal kernel environments.
 

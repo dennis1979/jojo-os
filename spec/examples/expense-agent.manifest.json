@@ -15,7 +15,7 @@
         "adversarial_prompt_injection_fuzz",
         "memory_isolation_audit"
       ],
-      "signature": "sig_ed25519_expense_alliance_verified_001"
+      "signature": "ed25519:1399fcae443407cdd368e57b9eeb355edef98f81774f05ac2aa3e8d4c9972ce33deab572438f5e6ab3121ac8b1a53b8afdae34e3856f782ccf4ebaa700cfb000"
     },
     {
       "auditor_id": "auditor.redteam-lab.io",
@@ -24,7 +24,7 @@
         "static_syscall_verification",
         "adversarial_prompt_injection_fuzz"
       ],
-      "signature": "sig_ed25519_expense_redteam_verified_002"
+      "signature": "ed25519:2632d2917557c49faa0ae5360b51eded87e3328d47c738f57848420159905f9a84f0d12cbc487e456cb9117eeb6f4c85e5ffc139da04050d460108b778278e05"
     }
   ],
   "capabilities": {

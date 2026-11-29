@@ -48,7 +48,7 @@ python3 -m prototype.cli_sim --demo
 python3 -m prototype.cli_sim
 ```
 
-### 3. 執行完整自動化測試套件（16 項測試）
+### 3. 執行完整自動化測試套件（18 項測試）
 ```bash
 python3 -m unittest discover -s prototype -v
 ```
@@ -66,12 +66,14 @@ jojo-os/
 │       ├── music-player-slice.manifest.json   # 人類半封閉 OaaS 音樂切片範例
 │       └── expense-agent.manifest.json        # 純 AI 報銷助理範例
 ├── prototype/
-│   ├── manifest.py                            # Manifest 格式與聯邦審計 Quorum 驗證器
+│   ├── crypto.py                              # 零依賴 RFC 8032 Ed25519 簽章與透明日誌
+│   ├── manifest.py                            # Manifest 格式、Ed25519 公鑰驗簽與 Quorum
 │   ├── policy_gate.py                         # 確定性政策閘門、汙染追蹤、L0–L3 路由
 │   ├── auditor.py                             # 「無情第三者」靜態 AST 掃描＋紅隊壓測器
 │   ├── cli_sim.py                             # 互動式 CLI 模擬器與 --demo 攻防演練
+│   ├── test_crypto.py                         # RFC 8032 Ed25519 與透明日誌單元測試
 │   ├── test_prototype.py                      # Manifest 與政策閘門單元測試
-│   ├── test_auditor.py                        # 聯邦審計端對端驗證測試
+│   ├── test_auditor.py                        # 聯邦審計與偽造簽章端對端測試
 │   └── test_cli_sim.py                        # CLI 模擬器自動化測試
 ├── CONTRIBUTING.md                            # 社群參與與開發指南
 └── LICENSE                                    # MIT License
@@ -80,7 +82,8 @@ jojo-os/
 ## 路線圖（Roadmap）
 
 * [x] **v0.1 概念驗證**：完成三階段 Architecture RFC、Capability Manifest 規格、確定性汙染追蹤閘門、無情第三者自動化審計原型與互動式 CLI 模擬器。
-* [ ] **v0.2 密碼學與受限執行環境**：將模擬簽章升級為真實 Ed25519 驗證與公開透明日誌（Transparency Log），並以 WebAssembly（WASI）取代 Python AST 作為受限執行目標。
+* [x] **v0.2a 真實密碼學與透明日誌**：完成零依賴 RFC 8032 Ed25519 非對稱簽章驗證、審計節點公鑰環與不可竄改雜湊鏈透明日誌。
+* [ ] **v0.2b 受限 Wasm 執行環境**：以 WebAssembly（WASI）取代 Python AST 作為受限執行目標。
 * [ ] **v0.3 地端意圖編譯器**：串接地端小型 LLM，實作「自然語言 → Typed Action Plan → 政策閘門預審 → Dry-Run 差異預覽」管線。
 * [ ] **v0.4 輕量級 OaaS 切片實驗**：在 MicroVM / 精簡核心環境上驗證唯讀 OaaS 體驗切片的毫秒級掛載與 Vault 隔離掛載。
 

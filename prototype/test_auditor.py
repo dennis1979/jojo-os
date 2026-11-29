@@ -7,7 +7,8 @@ import hashlib
 import unittest
 
 from prototype.auditor import CandidateModule, RuthlessAuditor
-from prototype.manifest import LocalTrustPolicy, validate_manifest_dict
+from prototype.crypto import TransparencyLog
+from prototype.manifest import LocalTrustPolicy, ManifestValidationError, validate_manifest_dict
 
 
 def _make_manifest_draft(artifact_bytes: bytes, *, allowed_syscalls: list[str] | None = None) -> dict:
@@ -74,8 +75,9 @@ class TestRuthlessAuditor(unittest.TestCase):
         draft = _make_manifest_draft(artifact)
         candidate = CandidateModule(source_code=CLEAN_AI_CODE, artifact_bytes=artifact, manifest_draft=draft)
 
-        auditor_1 = RuthlessAuditor("auditor.open-sec-alliance.org", signing_secret="key-1")
-        auditor_2 = RuthlessAuditor("auditor.redteam-lab.io", signing_secret="key-2")
+        tlog = TransparencyLog()
+        auditor_1 = RuthlessAuditor("auditor.open-sec-alliance.org", transparency_log=tlog)
+        auditor_2 = RuthlessAuditor("auditor.redteam-lab.io", transparency_log=tlog)
 
         r1 = auditor_1.audit(candidate)
         r2 = auditor_2.audit(candidate)
@@ -85,11 +87,24 @@ class TestRuthlessAuditor(unittest.TestCase):
         self.assertIsNotNone(r1.attestation)
         self.assertIsNotNone(r2.attestation)
 
-        # Attach both independent attestations -> kernel LocalTrustPolicy accepts the manifest!
+        # Attach both real Ed25519 attestations -> verified against keyring + Transparency Log!
         signed_manifest = copy.deepcopy(draft)
         signed_manifest["attestations"] = [r1.attestation, r2.attestation]
-        validated = validate_manifest_dict(signed_manifest, LocalTrustPolicy(min_auditor_quorum=2))
+        policy = LocalTrustPolicy(min_auditor_quorum=2, transparency_log=tlog)
+        validated = validate_manifest_dict(signed_manifest, policy)
         self.assertEqual(validated.id, "org.jojo-os.ai-generated-helper")
+
+        # Tampering with checks_passed after Ed25519 signing must be rejected!
+        tampered = copy.deepcopy(signed_manifest)
+        tampered["attestations"][0]["checks_passed"] = ["static_syscall_verification"]
+        with self.assertRaisesRegex(ManifestValidationError, "Invalid Ed25519 signature"):
+            validate_manifest_dict(tampered, policy)
+
+        # Forging a signature must be rejected!
+        forged = copy.deepcopy(signed_manifest)
+        forged["attestations"][0]["signature"] = "ed25519:" + ("00" * 64)
+        with self.assertRaisesRegex(ManifestValidationError, "Invalid Ed25519 signature"):
+            validate_manifest_dict(forged, policy)
 
     def test_rejects_backdoor_import_and_escape_hatch(self) -> None:
         artifact = BACKDOOR_AI_CODE.encode("utf-8")

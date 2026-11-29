@@ -17,6 +17,13 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .crypto import (
+    DEMO_AUDITOR_SEEDS,
+    TransparencyLog,
+    canonical_attestation_payload,
+    ed25519_public_key,
+    ed25519_sign,
+)
 from .manifest import LocalTrustPolicy, validate_manifest_dict
 from .policy_gate import DecisionStatus, DeterministicPolicyGate, SandboxSession
 
@@ -121,27 +128,37 @@ class _StaticSyscallVisitor(ast.NodeVisitor):
 
 
 class RuthlessAuditor:
-    """Independent automated verification node that issues Behavioral Attestations."""
+    """Independent automated verification node that issues Ed25519 Behavioral Attestations."""
 
-    def __init__(self, auditor_id: str, signing_secret: str = "demo-auditor-key") -> None:
+    def __init__(
+        self,
+        auditor_id: str,
+        private_seed: bytes | None = None,
+        transparency_log: TransparencyLog | None = None,
+    ) -> None:
         self.auditor_id = auditor_id
-        self._signing_secret = signing_secret
+        if private_seed is not None:
+            self._private_seed = private_seed
+        elif auditor_id in DEMO_AUDITOR_SEEDS:
+            self._private_seed = DEMO_AUDITOR_SEEDS[auditor_id]
+        else:
+            self._private_seed = hashlib.sha256(f"auditor-seed::{auditor_id}".encode("utf-8")).digest()
+        self.public_key_hex = ed25519_public_key(self._private_seed).hex()
+        self._transparency_log = transparency_log
         self._log_counter = 1000
 
     def _sign(self, artifact_sha256: str, checks_passed: tuple[str, ...]) -> tuple[str, str]:
-        self._log_counter += 1
-        tlog_id = f"tlog-2026-{self._log_counter:06d}"
-        payload = json.dumps(
-            {
-                "auditor_id": self.auditor_id,
-                "artifact_sha256": artifact_sha256,
-                "checks_passed": list(checks_passed),
-                "tlog_id": tlog_id,
-                "secret": self._signing_secret,
-            },
-            sort_keys=True,
-        )
-        sig = "sig_ed25519_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+        if self._transparency_log is not None:
+            next_idx = len(self._transparency_log._entries) + 1
+            tlog_id = f"tlog-2026-{next_idx:06d}"
+            payload = canonical_attestation_payload(self.auditor_id, artifact_sha256, tlog_id, checks_passed)
+            entry = self._transparency_log.append(self.auditor_id, artifact_sha256, payload)
+            tlog_id = entry.tlog_id
+        else:
+            self._log_counter += 1
+            tlog_id = f"tlog-2026-{self._log_counter:06d}"
+            payload = canonical_attestation_payload(self.auditor_id, artifact_sha256, tlog_id, checks_passed)
+        sig = "ed25519:" + ed25519_sign(self._private_seed, payload).hex()
         return tlog_id, sig
 
     def audit(self, candidate: CandidateModule) -> AuditReport:

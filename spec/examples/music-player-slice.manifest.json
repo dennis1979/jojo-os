@@ -14,7 +14,7 @@
         "static_syscall_verification",
         "memory_isolation_audit"
       ],
-      "signature": "sig_ed25519_music_alliance_verified_001"
+      "signature": "ed25519:b089bfb7e4672cec4abea1e099eb9805266f5ab435de87fc315018ac3d08c1540335d0ce6d6c92d869abfb668797eb8245a3a89161e80c80d5eafeed5aa94d00"
     },
     {
       "auditor_id": "auditor.community-verify.net",
@@ -23,7 +23,7 @@
         "reproducible_build",
         "static_syscall_verification"
       ],
-      "signature": "sig_ed25519_music_community_verified_002"
+      "signature": "ed25519:9c4e96885a04c8b3d5dbf28a80c599e6f149b5af0d73a392bcd817f81626f6f336291140b21bfd90f2e69dd0e7b581a55b82182f59b4f82b82d9a13b0d94dd00"
     }
   ],
   "capabilities": {

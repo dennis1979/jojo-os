@@ -13,6 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .crypto import (
+    DEMO_AUDITOR_PUBLIC_KEYS,
+    TransparencyLog,
+    canonical_attestation_payload,
+    ed25519_verify,
+)
+
 VALID_EXECUTION_MODES = {"autonomous_agent", "human_oaas_slice"}
 VALID_VISIBILITY_TIERS = {"blind", "on_demand", "copilot"}
 VALID_ACCESS_MODES = {"read", "read_write"}
@@ -90,19 +97,12 @@ class CapabilityManifest:
 
 @dataclass(frozen=True)
 class LocalTrustPolicy:
-    """User-owned local verification thresholds."""
+    """User-owned local verification thresholds and Ed25519 auditor keyring."""
 
-    trusted_auditors: frozenset[str] = field(
-        default_factory=lambda: frozenset(
-            {
-                "auditor.open-sec-alliance.org",
-                "auditor.community-verify.net",
-                "auditor.redteam-lab.io",
-            }
-        )
-    )
+    trusted_auditor_keys: dict[str, str] = field(default_factory=lambda: dict(DEMO_AUDITOR_PUBLIC_KEYS))
     min_auditor_quorum: int = 2
     dev_self_signed_mode: bool = False
+    transparency_log: TransparencyLog | None = None
 
 
 def _validate_vault_path(path: str) -> str:
@@ -172,10 +172,27 @@ def validate_manifest_dict(
         )
         attestations.append(att)
 
-        if auditor_id in policy.trusted_auditors and "static_syscall_verification" in checks:
-            verified_auditors.add(auditor_id)
-            if "adversarial_prompt_injection_fuzz" in checks:
-                has_prompt_injection_fuzz = True
+        if not policy.dev_self_signed_mode and auditor_id in policy.trusted_auditor_keys:
+            pub_hex = policy.trusted_auditor_keys[auditor_id]
+            sig_hex = sig.removeprefix("ed25519:")
+            payload = canonical_attestation_payload(auditor_id, artifact_sha256, tlog_id, checks)
+            try:
+                sig_valid = ed25519_verify(bytes.fromhex(pub_hex), payload, bytes.fromhex(sig_hex))
+            except ValueError:
+                sig_valid = False
+            if not sig_valid:
+                raise ManifestValidationError(
+                    f"Invalid Ed25519 signature for trusted auditor '{auditor_id}'."
+                )
+            if policy.transparency_log is not None:
+                if not policy.transparency_log.verify_inclusion(tlog_id, payload):
+                    raise ManifestValidationError(
+                        f"Attestation '{tlog_id}' from '{auditor_id}' failed Transparency Log inclusion check."
+                    )
+            if "static_syscall_verification" in checks:
+                verified_auditors.add(auditor_id)
+                if "adversarial_prompt_injection_fuzz" in checks:
+                    has_prompt_injection_fuzz = True
 
     if not policy.dev_self_signed_mode:
         if len(verified_auditors) < policy.min_auditor_quorum:
