@@ -4,7 +4,7 @@
 
 ## 你可以如何參與
 
-* **架構討論與 RFC**：閱讀 [docs/architecture-rfc.md](docs/architecture-rfc.md)，歡迎開 Issue 挑戰安全假設、提出新的攻擊場景或改進架構設計。
+* **架構討論與 RFC**：閱讀 [docs/architecture-rfc.zh-TW.md](docs/architecture-rfc.zh-TW.md)（或 [英文版](docs/architecture-rfc.md)），歡迎開 Issue 挑戰安全假設、提出新的攻擊場景或改進架構設計。
 * **安全規則與紅隊測資**：為 `prototype/auditor.py` 補充更多靜態逃逸偵測規則或對抗性提示詞注入（Prompt Injection）測試案例。
 * **原型實作演進**：協助將目前的 Python 概念驗證推進到真正的密碼學簽章（Ed25519）、Wasm / MicroVM 沙盒整合，或地端模型意圖編譯器。
 

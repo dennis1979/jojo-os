@@ -1,94 +1,77 @@
-# JoJo — 新一代 AI 作業系統架構設計草案（Architecture RFC）
+# JoJo — Next-Generation AI Operating System Architecture RFC
 
-[English](architecture-rfc.en.md) | 繁體中文
+English | [繁體中文](architecture-rfc.zh-TW.md)
 
-> **文件狀態**：Draft v0.1  
-> **核心目標**：針對 AI 時代的作業系統需求，建立「預設封閉、不可變、能力隔離、開源可驗證」的底層架構，同時降低人為操作失誤與 AI 提示詞注入（Prompt Injection）造成的資安風險。
+> **Status**: Draft v0.1  
+> **Goal**: Design a sealed, immutable, capability-isolated, and open-source verifiable OS architecture for the AI era that mitigates both human operational errors and AI prompt injection attacks.
 
-## 1. 背景與核心典範轉移
+## 1. Motivation & Paradigm Shift
 
-傳統作業系統（Unix、Linux、Windows、macOS）建立在一個沿用半世紀的假設之上：**「人類是可信任的操作者，應用程式只是人類意志的延伸。」**
+Traditional operating systems (Unix, Linux, Windows, macOS) are built on a decades-old trust model: **"The human user is the trusted root, and applications act on the user's behalf."**
 
-在 AI 時代，這個假設面臨兩大破口：
-1. **操作主體改變**：AI Agent 成為主要操作者，但大型語言模型本質上是機率性的，極易透過外部網頁、郵件或文件遭遇**間接提示詞注入（Indirect Prompt Injection）**，淪為「受騙代理人（Confused Deputy）」。
-2. **軟體生產方式改變**：未來大量應用將由「人類提需求、AI 寫程式」快速生成，傳統人工審查或僅驗證身分的 CA 機制，已無法保證生成程式碼的行為安全性。
+In the AI era, two structural shifts break this model:
+1. **Probabilistic Operators**: AI agents read untrusted external data (web pages, emails, PDFs) and invoke tools autonomously, making them vulnerable to **Indirect Prompt Injection** (the *Confused Deputy* problem).
+2. **AI-Generated Software Volume**: When humans state intent and AI generates applications on demand, manual code review or identity-only CAs can no longer guarantee behavioral safety.
 
-因此，新一代 AI OS 必須從「開放、身分制、通用桌面」轉向 **「架構封閉、能力導向、主權歸屬使用者（Sealed yet User-Owned）」**。
+JoJo shifts the paradigm from open, identity-based general-purpose desktops to a **Sealed yet User-Owned** architecture.
 
----
+## 2. Stage 1: Trust Model & Dual Security Defense
 
-## 2. 第一階段：信任模型與雙重安全防線
+### 2.1 Runtime Defense Against Prompt Injection
+Static scanning cannot stop prompt injection that occurs at runtime when a clean agent ingests hostile external data. The kernel therefore enforces:
+* **Control Plane vs. Data Plane Separation**: Analogous to a CPU's NX bit, the kernel tags all data flows to distinguish trusted human intent from untrusted external content.
+* **Information Flow Control (Taint Tracking)**: Once a sandbox reads `confidential` Vault data **and** ingests `untrusted` external input, the deterministic policy gate automatically locks down external egress (network sends, emails, system mutations).
+* **Deterministic Policy Gate**: Security boundaries never rely solely on another LLM; high-risk syscalls are gated by deterministic rules.
 
-安全邊界是整個 OS 的承重牆，本架構採**上架前驗證**與**執行期隔離**雙重防線：
+### 2.2 Pre-Load Defense: Open Source + Federated Automated Auditors
+Traditional CAs prove *who* signed a binary, not whether it behaves safely. JoJo uses a three-layer federated attestation model:
+1. **Kernel Root of Trust**: Open-source reproducible builds verified at boot via hardware TPM / Secure Boot.
+2. **Independent Automated Auditors ("Ruthless Third-Party" Nodes)**:
+   * Every AI-generated module or OaaS slice compiles to a restricted target (e.g., Wasm / eBPF-style bytecode) accompanied by a machine-readable **Capability Manifest**.
+   * Independent auditor nodes (run by open-source alliances, security organizations, or enterprises) automatically execute reproducible build hash checks, static syscall verification, and adversarial dynamic prompt-injection fuzzing.
+   * Passing modules receive a **Behavioral Attestation** recorded in a public Transparency Log.
+3. **User Local Trust Policy**: Users control their own local policy (e.g., requiring a quorum of at least 2 trusted independent auditors by default, with a local self-signed dev mode that still enforces runtime sandboxing).
 
-### 2.1 防線一：執行期抗提示詞注入（Runtime Defense）
-靜態掃描無法阻止執行期發生的提示詞注入，因此必須由核心層強制執行：
-* **指令面與資料面分離（Control vs. Data Plane）**：類比 CPU 的 NX Bit，核心對所有資料流標記信任等級，嚴格區分「人類直接下達的意圖（Trusted）」與「外部讀入的網頁／檔案／訊息（Untrusted）」。
-* **資訊流汙染追蹤（Information Flow Control / Taint Tracking）**：只要某個沙盒在執行期間同時接觸了「機密資料（Confidential）」與「不可信外部輸入（Untrusted）」，核心確定性政策引擎將自動鎖死其對外寫入能力（網路外送、寄信、修改系統設定），防止遭洗腦的 AI 偷傳資料。
-* **確定性政策閘門（Deterministic Policy Gate）**：安全判定絕不只依賴另一個 AI，所有高風險動作皆由確定性規則引擎攔截與核對。
+## 3. Stage 2: Sealed Microkernel & OaaS Slice Isolation
 
-### 2.2 防線二：開源＋「無情第三者」三層聯邦驗證（Federated Attestation）
-傳統 CA 只證明「誰簽的」，不保證「功能安全」。本架構改採三層聯邦信任模型：
-1. **核心信任根（Kernel Root）**：開源核心採可重現建置（Reproducible Builds），搭配硬體 TPM / Secure Boot 證明映像檔未經竄改。
-2. **無情第三者自動化審計管線（Independent Automated Auditors）**：
-   * AI 生成的應用或 OaaS 切片必須編譯為受限中間碼（如 WebAssembly / eBPF 概念），並附帶機器可讀的 **Capability Manifest（能力宣告書）**。
-   * 獨立第三方審計節點（可由開源聯盟、資安機構或企業自建）自動執行：可重現建置比對、靜態指令驗證（確認無法呼叫未宣告的 Syscall）與對抗性動態沙盒壓測（灌入提示詞注入與邊界攻擊）。
-   * 通過後簽發 **Behavioral Attestation（行為安全憑證）** 並寫入公開透明日誌。
-3. **本機信任政策（User Local Policy）**：使用者本機可自訂安全門檻（例如預設須通過至少 2 個獨立第三者節點簽章）；開發衍生系統時可切換本機自簽開發模式，但核心仍強制執行沙盒與能力宣告限制。
+### 3.1 Immutable Microkernel + Micro-Hypervisor
+Instead of a massive monolithic kernel, the read-only core keeps only four deterministic responsibilities:
+* **Hardware Memory & Device Isolation (MMU / IOMMU)**
+* **Policy-Enforced IPC & Capability Routing**
+* **First-Class Heterogeneous Scheduling (CPU / GPU / NPU)**
+* **Isolated User-Space Drivers**
 
----
+### 3.2 Personal Data Vault (Decoupling State from System)
+There is no global filesystem. Personal files, AI memory, and keys live inside an encrypted **Personal Data Vault**. Slices and agents start with zero filesystem visibility and only receive scoped virtual views declared in their Capability Manifest.
 
-## 3. 第二階段：底層核心與 OaaS 切片隔離架構
+### 3.3 Dual Execution Modes on One Kernel
 
-### 3.1 極簡不可變微核心（Sealed Microkernel + Micro-Hypervisor）
-捨棄龐大的單體核心，底層唯讀核心僅保留四項確定性職責：
-* **硬體級記憶體與裝置隔離（MMU / IOMMU）**
-* **確定性政策閘門與跨沙盒通訊路由（Policy-Enforced IPC）**
-* **異質算力排程（CPU / GPU / NPU 一級排程）**
-* **驅動程式外移隔離（User-Space Drivers）**
-
-### 3.2 個人資料保險庫（Personal Data Vault）
-實現 **系統與狀態徹底解耦**：所有個人檔案、AI 記憶（Memory）與加密金鑰獨立存放於加密 Vault，不提供全域檔案系統。任何切片或沙盒預設看不到硬碟，僅能透過核心依 Capability Manifest 動態掛載受限的虛擬視圖。
-
-### 3.3 雙形態運作模式：純 AI 無頭模式 vs. 半封閉人類 OaaS 模式
-同一套不可變核心與 Vault 可依場景切換兩種運作形態：
-
-| 維度 | 形態 A：純 AI 無頭模式（Autonomous Mode） | 形態 B：半封閉人類模式（Human OaaS Mode） |
+| Dimension | Mode A: Autonomous AI Mode | Mode B: Human Semi-Closed OaaS Mode |
 | :--- | :--- | :--- |
-| **定位** | 硬體插電即跑，人類僅以自然語言下達意圖 | 新世代 User Mode：專用體驗切片（遊戲機、音樂台、剪輯室） |
-| **系統組成** | AI 編排器＋毫秒級拋棄式沙盒，無桌面與傳統 Shell | 按需掛載唯讀 **OaaS 切片**，僅含最小圖形／音訊／輸入管線 |
-| **生命週期** | 任務執行完畢即銷毀沙盒 | 關閉切片後僅將合法產出寫回 Vault，環境本體歸零 |
+| **Role** | Headless appliance; human gives natural-language intent | Next-gen User Mode: purpose-built slices (gaming, music, studio) |
+| **Composition** | AI Orchestrator + millisecond ephemeral sandboxes; no GUI/shell | On-demand read-only **OaaS slices** with minimal media/input stack |
+| **Lifecycle** | Sandbox destroyed immediately after task completion | Legitimate outputs written back to Vault; slice state resets to zero |
 
-### 3.4 地端優先與「三段式可見度分級」
-* **地端優先、保留雲端通道（Local-First Hybrid）**：核心管家與敏感判定強制跑在地端模型；複雜任務可經由核心外部出口閘門（支援脫敏）串接雲端模型。
-* **管家窺視的三段式硬性隔離**：
-  1. **盲區模式（`blind`）**：硬體層切斷畫面與輸入擷取，連 AI 管家都看不到（金融、密碼、高機密、競技遊戲）。
-  2. **按需喚醒（`on_demand`，預設）**：平常閉眼，僅在使用者實體鍵或語音呼叫當下傳遞單幀狀態，用完即切斷。
-  3. **副駕駛模式（`copilot`）**：允許持續觀察，但強制綁定汙染追蹤，看過外部畫面後自動鎖死對外發送敏感資料權限。
+### 3.4 Local-First Hybrid AI & Three-Tier Visibility
+* **Local-First with Optional Cloud Uplink**: Core butler and sensitive decisions run locally; complex tasks may call cloud APIs through a policy-gated egress channel (with optional redaction).
+* **Three-Tier Butler Visibility**:
+  1. **`blind` (Pure Mode)**: Hardware-level cutoff of screen and input capture—even the AI butler cannot see it (banking, passwords, competitive gaming).
+  2. **`on_demand` (Default)**: Butler remains blind until explicitly invoked by a physical key or voice trigger, receiving only a single point-in-time snapshot.
+  3. **`copilot`**: Continuous observation permitted only in low-sensitivity workspaces, strictly bound to taint tracking so external egress of confidential data is automatically locked.
 
----
+## 4. Stage 3: Intent Layer & Human-in-the-Loop Approval
 
-## 4. 第三階段：意圖層與人機審批介面
+### 4.1 Intent-to-Plan Compiler
+Separates probabilistic reasoning from deterministic execution:
+1. **Intent Parsing (Probabilistic)**: Local butler translates natural language into a structured **Typed Action Plan**.
+2. **Policy Pre-Check (Deterministic)**: Kernel policy gate validates capabilities, risk tiers, and taint status.
+3. **Sandbox Dry-Run**: Executes in an ephemeral sandbox to produce a concise diff/summary before committing.
 
-### 4.1 意圖編譯管線（Intent-to-Plan Compiler）
-強制將「機率性思考」與「確定性執行」切開：
-1. **意圖解析（Probabilistic）**：地端管家將自然語言轉譯為結構化的 **Typed Action Plan**。
-2. **政策預審（Deterministic）**：送入核心政策引擎核對 Capability、風險等級與汙染標籤。
-3. **沙盒預演（Dry-Run）**：先在拋棄式沙盒執行並產出變更摘要，再決定是否提交。
+### 4.2 Four-Tier Risk Routing (Eliminating Approval Fatigue)
+* **L0 Read-Only / Ephemeral**: Silent allow (queries, switching slices, launching sandboxes).
+* **L1 Reversible Local Mutations**: Execute immediately with automatic immutable Vault snapshots (instant rollback).
+* **L2 Irreversible / External Output**: Kernel Trusted UI displays a structured approval card with immutable key facts (recipient, domain, payload).
+* **L3 Destructive / High-Asset Actions**: Requires hardware biometric + physical confirmation; never auto-triggered by an AI-only chain.
 
-### 4.2 四級風險分流（消滅審批疲勞）
-* **L0 唯讀／暫存**：靜默放行（查資料、切換音樂切片、開啟沙盒）。
-* **L1 可逆本機變更**：直接執行＋Vault 自動不可變快照（一秒回滾）。
-* **L2 不可逆／對外輸出**：由核心彈出結構化審批卡片，經人類確認後放行（寄信、外傳檔案、呼叫外部寫入 API）。
-* **L3 高資產／毀滅性動作**：強制硬體生物辨識＋實體按鍵確認，純 AI 發起的鏈條永遠無法自動觸發（轉帳、永久刪除快照、匯出私鑰、放寬政策）。
-
-### 4.3 核心級信任介面（Trusted UI）
-所有 L2／L3 審批畫面必須由底層唯讀微核心直接繪製於受保護顯示區域，AI 與切片無法覆蓋或偽造；審批卡片內容與底層系統呼叫參數進行密碼學雜湊綁定（Parameter Binding），確保「所見即所執行」。
-
----
-
-## 5. 本專案規格與原型對應
-
-* `spec/capability-manifest.schema.json`：Capability Manifest 正式欄位規格。
-* `spec/examples/`：人類 OaaS 切片（音樂播放器）與純 AI Agent（報銷助理）範例宣告書。
-* `prototype/`：無外部依賴的最小可執行原型，驗證 Manifest 審查、汙染追蹤、盲區隔離與 L0–L3 審批綁定。
+### 4.3 Kernel-Level Trusted UI
+L2/L3 approval cards are rendered directly by the read-only microkernel in a protected display region that neither AI agents nor OaaS slices can spoof or overlay. Every approval token is cryptographically bound to the exact SHA-256 hash of the syscall parameters, ensuring *what you see is strictly what executes*.

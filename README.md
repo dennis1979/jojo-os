@@ -1,92 +1,95 @@
 # JoJo (`jojo-os`)
 
-[English](README.en.md) | 繁體中文
+English | [繁體中文](README.zh-TW.md)
 
-> **Sealed yet User-Owned**：面向 AI 時代的新一代作業系統架構草案、Capability Manifest 規格與安全隔離最小原型。
+> **Sealed yet User-Owned**: A next-generation AI-native operating system architecture RFC, Capability Manifest specification, and zero-dependency security isolation prototype.
 
-傳統作業系統建立在「人類是可信任操作者，程式只是人類意志延伸」的假設之上。當操作主體轉變為機率性的 AI Agent、軟體大量由 AI 自動生成時，**人為誤操作、惡意程式碼與提示詞注入（Prompt Injection）**會讓傳統身分制權限模型全面失效。
+Traditional operating systems rely on a 50-year-old assumption: *"The human user is the trusted operator, and every program acts as an extension of human intent."* In the AI era—where probabilistic AI agents become primary operators and software is increasingly generated on demand—**human error, malicious code, and indirect prompt injection** break traditional identity-based permission models.
 
-**JoJo**（`jojo-os`）靈感來自「本體與替身、嚴格能力面板與絕對規則戰」的設計隱喻，探索一種全新的開源作業系統典範：**底層封閉隔離、主權歸屬使用者、透過獨立自動化審計建立信任**，並同時支撐「純 AI 無頭運作」與「人類半封閉 OaaS（OS as a Service）體驗切片」。
+Inspired by the metaphor of *"Host & Stand, strict capability boundaries, and deterministic rule-based enforcement,"* **JoJo** (`jojo-os`) explores an open-source OS paradigm that is **sealed by architecture, owned by the user, and verified by independent automated auditors**—supporting both headless autonomous AI execution and semi-closed human **OaaS (OS as a Service)** experience slices.
 
-## 核心架構一覽
+## Architecture Overview
 
 ```text
-┌──────────────────────────────────────────────────────────────────────┐
-│  [意圖層 & Trusted UI]  自然語言 → 結構化計畫 → L0–L3 風險分流與核心審批  │
-├─────────────────────────────────┬────────────────────────────────────┤
-│  形態 A：純 AI 無頭模式          │  形態 B：人類半封閉 OaaS 切片       │
-│  (Autonomous Agent + 拋棄沙盒)   │  (遊戲／音樂／創作，唯讀數位卡匣)     │
-├─────────────────────────────────┴────────────────────────────────────┤
-│  [極簡不可變微核心]  Capability 檢查 │ 資訊流汙染追蹤 │ 三段式可見度隔離  │
-├──────────────────────────────────────────────────────────────────────┤
-│  [加密個人資料保險庫 Vault]  系統與狀態徹底解耦，僅動態掛載受限虛擬視圖    │
-└──────────────────────────────────────────────────────────────────────┘
-        ▲ 上架前把關：開源可重現建置 ＋ 「無情第三者」聯邦自動化審計憑證
+┌─────────────────────────────────────────────────────────────────────────┐
+│  [Intent Layer & Trusted UI]  NL -> Typed Plan -> L0-L3 Risk & Approval │
+├──────────────────────────────────┬──────────────────────────────────────┤
+│  Mode A: Autonomous AI Mode      │  Mode B: Human Semi-Closed OaaS      │
+│  (Headless Agents + Sandboxes)   │  (Gaming / Music / Studio Cartridges)│
+├──────────────────────────────────┴──────────────────────────────────────┤
+│  [Sealed Microkernel]  Capability Gate | Taint Tracking | Visibility    │
+├─────────────────────────────────────────────────────────────────────────┤
+│  [Encrypted Personal Data Vault]  Decoupled state; scoped virtual views │
+└─────────────────────────────────────────────────────────────────────────┘
+        ▲ Pre-Load Trust: Reproducible Builds + Federated Automated Auditors
 ```
 
-### 四大核心支柱
-* **雙重安全防線**：上架前由獨立自動化審計節點（「無情第三者」）進行可重現建置比對、靜態指令逃逸檢查與紅隊提示詞注入壓測並簽發 **Behavioral Attestation**；執行期由核心層 **資訊流汙染追蹤（Taint Tracking）** 阻斷「讀取機密 Vault ＋ 接觸外部不可信資料 → 資料外洩」的受騙代理人攻擊。
-* **極簡不可變微核心＋加密 Vault**：捨棄全域檔案系統，所有切片與 Agent 預設零權限，僅能存取 Manifest 明確宣告的虛擬視圖與網域白名單。
-* **雙形態 OaaS 隔離與三段式可見度**：同一套底層同時支援純 AI 無頭模式與人類半封閉體驗切片；地端 AI 管家預設採 `on_demand`（按需喚醒），並提供硬體級 `blind`（盲區純淨模式）與強制綁定汙染追蹤的 `copilot` 模式。
-* **L0–L3 風險分流與核心級 Trusted UI**：L0 靜默放行、L1 自動快照可一秒回滾、L2 由唯讀核心繪製參數雜湊綁定的審批卡片防竄改、L3 強制硬體生物辨識確認。
+### Four Core Pillars
+* **Dual Defense (Pre-Load + Runtime)**: Before loading, independent automated verification nodes ("ruthless third-party auditors") run reproducible build hash checks, static AST/syscall escape verification, and adversarial prompt-injection fuzzing to issue a **Behavioral Attestation**. At runtime, kernel-level **Information Flow Control (Taint Tracking)** automatically blocks external egress whenever a sandbox has touched both confidential Vault data and untrusted external input.
+* **Sealed Immutable Microkernel + Personal Data Vault**: No global filesystem. Every slice and agent starts with zero privileges and can only access explicitly declared virtual Vault views and allowlisted egress domains.
+* **Dual-Mode OaaS & Three-Tier Visibility**: One immutable base supports both headless autonomous AI operation and read-only, ephemeral human experience slices. The local-first AI butler defaults to `on_demand` visibility, with hardware-enforced `blind` (pure/private) mode and taint-bound `copilot` mode.
+* **L0–L3 Risk Routing & Kernel Trusted UI**: L0 silent allow, L1 automatic immutable Vault snapshots (instant rollback), L2 parameter-hash-bound Trusted UI confirmation drawn directly by the read-only microkernel, and L3 hardware biometric + physical confirmation (never auto-triggered by AI).
 
-完整設計細節請見 **[docs/architecture-rfc.md](docs/architecture-rfc.md)**。
+For the full design, see **[docs/architecture-rfc.md](docs/architecture-rfc.md)**.
 
-## 快速體驗（零外部依賴，僅需 Python 3.10+）
+## Quick Start (Zero External Dependencies, Python 3.10+)
 
-### 1. 執行一鍵攻防演練
-親眼觀察核心如何攔截未達審計門檻的套件、阻斷提示詞注入外洩，以及擋下 Trusted UI 核准後的參數偷改：
+### 1. Run the Scripted Attack & Defense Demo
+Watch the kernel reject an under-attested package, neutralize a prompt-injection data exfiltration attempt, and catch a post-approval Trusted UI parameter tampering attack:
 
 ```bash
 python3 -m prototype.cli_sim --demo
 ```
 
-### 2. 啟動互動式 CLI 模擬器
-自由切換報銷助理 Agent 與人類音樂切片，即時觀察沙盒汙染狀態（`CLEAN` → `CONFIDENTIAL` → `EXFILTRATION RISK`）與審計日誌：
+### 2. Launch the Interactive CLI Simulator
+Switch between the autonomous Expense Agent and the blind-mode OaaS Music Slice, observe live taint transitions (`CLEAN` -> `CONFIDENTIAL` -> `EXFILTRATION RISK`), and inspect the kernel audit log:
 
 ```bash
 python3 -m prototype.cli_sim
 ```
 
-### 3. 執行完整自動化測試套件（16 項測試）
+### 3. Run the Automated Test Suite (16 Tests)
 ```bash
 python3 -m unittest discover -s prototype -v
 ```
 
-## 專案目錄結構
+## Repository Layout
 
 ```text
 jojo-os/
 ├── docs/
-│   └── architecture-rfc.md                    # 三階段完整架構設計文件 (RFC v0.1)
+│   ├── architecture-rfc.md                    # Full Architecture RFC (English)
+│   └── architecture-rfc.zh-TW.md              # Full Architecture RFC (Traditional Chinese)
 ├── spec/
-│   ├── capability-manifest.schema.json        # Capability Manifest 正式 JSON Schema
+│   ├── capability-manifest.schema.json        # Formal Capability Manifest JSON Schema
 │   └── examples/
-│       ├── music-player-slice.manifest.json   # 人類半封閉 OaaS 音樂切片範例
-│       └── expense-agent.manifest.json        # 純 AI 報銷助理範例
+│       ├── music-player-slice.manifest.json   # Human semi-closed OaaS music slice example
+│       └── expense-agent.manifest.json        # Autonomous AI expense agent example
 ├── prototype/
-│   ├── manifest.py                            # Manifest 格式與聯邦審計 Quorum 驗證器
-│   ├── policy_gate.py                         # 確定性政策閘門、汙染追蹤、L0–L3 路由
-│   ├── auditor.py                             # 「無情第三者」靜態 AST 掃描＋紅隊壓測器
-│   ├── cli_sim.py                             # 互動式 CLI 模擬器與 --demo 攻防演練
-│   ├── test_prototype.py                      # Manifest 與政策閘門單元測試
-│   ├── test_auditor.py                        # 聯邦審計端對端驗證測試
-│   └── test_cli_sim.py                        # CLI 模擬器自動化測試
-├── CONTRIBUTING.md                            # 社群參與與開發指南
-└── LICENSE                                    # MIT License
+│   ├── manifest.py                            # Manifest validator & federated auditor quorum
+│   ├── policy_gate.py                         # Deterministic policy gate, taint tracking, L0-L3
+│   ├── auditor.py                             # Automated static AST verifier & red-team fuzzer
+│   ├── cli_sim.py                             # Interactive CLI simulator & --demo mode
+│   ├── test_prototype.py                      # Manifest & policy gate unit tests
+│   ├── test_auditor.py                        # End-to-end federated auditor tests
+│   └── test_cli_sim.py                        # CLI simulator automated tests
+├── CONTRIBUTING.md                            # Contribution guidelines
+├── LICENSE                                    # MIT License
+├── README.md                                  # Project overview (English)
+└── README.zh-TW.md                            # Project overview (Traditional Chinese)
 ```
 
-## 路線圖（Roadmap）
+## Roadmap
 
-* [x] **v0.1 概念驗證**：完成三階段 Architecture RFC、Capability Manifest 規格、確定性汙染追蹤閘門、無情第三者自動化審計原型與互動式 CLI 模擬器。
-* [ ] **v0.2 密碼學與受限執行環境**：將模擬簽章升級為真實 Ed25519 驗證與公開透明日誌（Transparency Log），並以 WebAssembly（WASI）取代 Python AST 作為受限執行目標。
-* [ ] **v0.3 地端意圖編譯器**：串接地端小型 LLM，實作「自然語言 → Typed Action Plan → 政策閘門預審 → Dry-Run 差異預覽」管線。
-* [ ] **v0.4 輕量級 OaaS 切片實驗**：在 MicroVM / 精簡核心環境上驗證唯讀 OaaS 體驗切片的毫秒級掛載與 Vault 隔離掛載。
+* [x] **v0.1 Concept & Prototype**: Three-stage Architecture RFC, Capability Manifest schema, deterministic taint-tracking policy gate, automated third-party auditor prototype, and interactive CLI simulator.
+* [ ] **v0.2 Real Cryptography & Restricted Runtime**: Upgrade simulated signatures to Ed25519 + public Transparency Logs, and enforce capability isolation via WebAssembly (WASI) instead of Python AST.
+* [ ] **v0.3 Local-First Intent Compiler**: Connect a local small LLM to compile natural language into Typed Action Plans with deterministic policy pre-checks and Dry-Run diffs.
+* [ ] **v0.4 Lightweight OaaS Slice Runtime**: Prototype millisecond-boot read-only OaaS slices and scoped Vault mounts on MicroVM / minimal kernel environments.
 
-## 參與貢獻
+## Contributing
 
-我們非常歡迎對 AI 安全、作業系統架構、形式化驗證或開源社群有熱情的開發者加入討論與實作！請參閱 **[CONTRIBUTING.md](CONTRIBUTING.md)** 了解參與方式。
+Contributions from systems engineers, security researchers, AI builders, and OS enthusiasts are warmly welcome! See **[CONTRIBUTING.md](CONTRIBUTING.md)** for guidelines and core security invariants.
 
-## 授權條款
+## License
 
-本專案採用 **[MIT License](LICENSE)** 開源授權。
+Licensed under the **[MIT License](LICENSE)**.
