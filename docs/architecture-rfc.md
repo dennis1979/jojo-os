@@ -81,7 +81,7 @@ L2/L3 approval cards are rendered directly by the read-only microkernel in a pro
 Rather than wrapping a monolithic Linux kernel (which inherits a multi-million-line TCB and POSIX identity-based baggage) or carrying legacy x86-64 boot complexity, JoJo adopts a clean-slate **`aarch64` (ARM64)-first** microkernel strategy:
 
 * **Shared Zero-Dependency Core (`jojo-core`, Rust `no_std`)**: Encapsulates Ed25519 verification, Transparency Log checks, Capability Manifest parsing, deterministic Policy Gate, and native Taint Tracking independent of any hardware or OS.
-* **No Legacy x86-64 Support**: Officially drops x86-64 to avoid 16/32/64-bit legacy boot paths, focusing engineering effort on modern 64-bit ARM64 (`aarch64`) while keeping a thin `arch/` abstraction layer for potential future community ports (e.g., `riscv64`).
+* **ARM64 Main Axis, x86-64 Deferred**: Focuses initial engineering effort on modern 64-bit ARM64 (`aarch64`) to avoid legacy boot complexity, while keeping a thin `arch/` abstraction layer so `x86-64` or `riscv64` support can be evaluated later once the core OS matures.
 
 ### Target Hardware Tiers (ARM64-First)
 
