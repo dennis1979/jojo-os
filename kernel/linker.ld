@@ -18,8 +18,8 @@ SECTIONS
     /* Dedicated EL0 executable code pages (RO + UXN=0 + PXN=1) */
     . = ALIGN(4096);
     __user_text_start = .;
-    .text.user : {
-        KEEP(*(.text.user .text.user.*))
+    .user_text : {
+        KEEP(*(.user_text .user_text.*))
     }
     . = ALIGN(4096);
     __user_text_end = .;
@@ -52,8 +52,8 @@ SECTIONS
     /* Dedicated EL0 user stack pages (EL0 RW + NX) */
     . = ALIGN(4096);
     __user_stack_start = .;
-    .bss.user_stack (NOLOAD) : {
-        KEEP(*(.bss.user_stack .bss.user_stack.*))
+    .user_stack (NOLOAD) : {
+        KEEP(*(.user_stack .user_stack.*))
     }
     . = ALIGN(4096);
     __user_stack_end = .;

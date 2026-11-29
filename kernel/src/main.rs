@@ -21,9 +21,10 @@ use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 static KERNEL_VAULT_SECRET: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
 #[repr(align(4096))]
+#[allow(dead_code)]
 struct UserStack([u8; 16384]);
 
-#[link_section = ".bss.user_stack"]
+#[link_section = ".user_stack"]
 static mut EL0_STACK: UserStack = UserStack([0; 16384]);
 
 fn el0_stack_top() -> usize {
@@ -31,8 +32,8 @@ fn el0_stack_top() -> usize {
     base + 16384
 }
 
-/// Real unprivileged EL0 task in `.text.user`: executes hardware `SVC #0` syscalls into EL1.
-#[link_section = ".text.user"]
+/// Real unprivileged EL0 task in `.user_text`: executes hardware `SVC #0` syscalls into EL1.
+#[link_section = ".user_text"]
 extern "C" fn el0_expense_agent_demo(_arg: usize) -> ! {
     let r1 = el0_syscall(SYS_VAULT_READ_CONFIDENTIAL);
     let r2 = el0_syscall(SYS_NET_FETCH_UNTRUSTED);
@@ -47,7 +48,7 @@ extern "C" fn el0_expense_agent_demo(_arg: usize) -> ! {
 }
 
 /// Real unprivileged EL0 rogue task: tries to read EL1-only system register `SCTLR_EL1`.
-#[link_section = ".text.user"]
+#[link_section = ".user_text"]
 extern "C" fn el0_rogue_escalation_demo(_arg: usize) -> ! {
     unsafe {
         let _val: u64;
@@ -58,7 +59,7 @@ extern "C" fn el0_rogue_escalation_demo(_arg: usize) -> ! {
 }
 
 /// Real unprivileged EL0 rogue task: tries to directly read EL1-only Vault RAM across MMU boundary!
-#[link_section = ".text.user"]
+#[link_section = ".user_text"]
 extern "C" fn el0_rogue_memory_read_demo(secret_addr: usize) -> ! {
     unsafe {
         let _stolen = core::ptr::read_volatile(secret_addr as *const u64);
