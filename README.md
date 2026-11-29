@@ -53,10 +53,20 @@ python3 -m prototype.cli_sim
 python3 -m unittest discover -s prototype -v
 ```
 
+### 4. Boot the ARM64 Rust `no_std` Microkernel on QEMU
+Requires `qemu-system-aarch64` (`brew install qemu`) and Rust `aarch64-unknown-none` (`rustup target add aarch64-unknown-none`):
+
+```bash
+cd kernel && make run
+```
+
 ## Repository Layout
 
 ```text
 jojo-os/
+├── kernel/                                    # Phase 1 ARM64 (aarch64) Rust no_std microkernel
+│   ├── Cargo.toml / Makefile / linker.ld      # Zero-dep bare-metal build & QEMU virt runner
+│   └── src/                                   # arch/aarch64 (boot + PL011 UART) & jojo_core.rs
 ├── docs/
 │   ├── architecture-rfc.md                    # Full Architecture RFC (English)
 │   └── architecture-rfc.zh-TW.md              # Full Architecture RFC (Traditional Chinese)

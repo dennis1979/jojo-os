@@ -53,10 +53,20 @@ python3 -m prototype.cli_sim
 python3 -m unittest discover -s prototype -v
 ```
 
+### 4. 在 QEMU 上裸機開機執行 ARM64 Rust `no_std` 微核心
+需先安裝 `qemu-system-aarch64`（`brew install qemu`）與 Rust 裸機目標（`rustup target add aarch64-unknown-none`）：
+
+```bash
+cd kernel && make run
+```
+
 ## 專案目錄結構
 
 ```text
 jojo-os/
+├── kernel/                                    # Phase 1 ARM64 (aarch64) Rust no_std 裸機微核心
+│   ├── Cargo.toml / Makefile / linker.ld      # 零依賴裸機建置與 QEMU virt 一鍵啟動
+│   └── src/                                   # arch/aarch64 (開機 + PL011 UART) 與 jojo_core.rs
 ├── docs/
 │   ├── architecture-rfc.md                    # 三階段完整架構設計文件（英文版）
 │   └── architecture-rfc.zh-TW.md              # 三階段完整架構設計文件（繁體中文版）

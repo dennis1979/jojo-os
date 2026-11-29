@@ -1,0 +1,17 @@
+[package]
+name = "jojo-kernel"
+version = "0.1.0"
+edition = "2021"
+description = "JoJo (jojo-os) minimal bare-metal ARM64 (aarch64) microkernel in zero-dependency Rust no_std"
+license = "MIT"
+
+[dependencies]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1

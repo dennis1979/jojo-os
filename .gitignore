@@ -8,6 +8,9 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
+# Rust kernel build artifacts
+kernel/target/
+
 # macOS / Editors
 .DS_Store
 .vscode/
