@@ -25,7 +25,21 @@ fn run_boot_selftest() {
     });
     assert!(matches!(blind_decision, Decision::Deny(_)));
 
-    kprintln!("[boot] Self-test PASSED: prompt-injection exfiltration & blind-slice peek blocked.");
+    let (_, on_demand_passive) = agent.evaluate(Syscall::ButlerObserveScreen {
+        target_visibility: VisibilityTier::OnDemand,
+        user_invoked: false,
+    });
+    assert!(matches!(on_demand_passive, Decision::Deny(_)));
+
+    let mut butler = KernelSandbox::new("org.jojo-os.butler", true);
+    let (_, copilot_obs) = butler.evaluate(Syscall::ButlerObserveScreen {
+        target_visibility: VisibilityTier::Copilot,
+        user_invoked: true,
+    });
+    assert!(matches!(copilot_obs, Decision::Allow(_)));
+    assert!(butler.taint.has_untrusted);
+
+    kprintln!("[boot] Self-test PASSED: taint gate & 3-tier visibility verified.");
 }
 
 fn print_menu(sandbox: &KernelSandbox) {
