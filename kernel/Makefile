@@ -19,6 +19,7 @@ run: build $(VAULT_IMG)
 
 run-gui: build $(VAULT_IMG)
 	$(QEMU) -M virt -cpu cortex-a72 -m 128M -serial stdio \
+		-display cocoa,zoom-to-fit=on \
 		-device ramfb \
 		-global virtio-mmio.force-legacy=false \
 		-drive file=$(VAULT_IMG),if=none,format=raw,id=vault0 \
