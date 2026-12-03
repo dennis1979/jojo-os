@@ -24,6 +24,7 @@ use arch::aarch64::uart::Uart;
 use crypto::ed25519_verify;
 use drivers::ramfb::{Ramfb, FB_ADDR};
 use drivers::virtio_blk::VirtioBlk;
+use drivers::virtio_input::VirtioKeyboard;
 use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 use vault::{EncryptedVault, VaultError, MAX_PAYLOAD_LEN};
 use wasm_cartridge::{verify_and_run_cartridge, CartridgeError, SignedCartridge};
@@ -339,7 +340,7 @@ fn print_menu(sandbox: &KernelSandbox) {
 pub extern "C" fn kmain() -> ! {
     kprintln!();
     kprintln!("================================================================");
-    kprintln!("  JoJo Microkernel v0.8 (aarch64 / RAMFB EL1 Trusted UI)");
+    kprintln!("  JoJo Microkernel v0.9a (aarch64 / RAMFB + VirtIO Keyboard)");
     kprintln!("================================================================");
     kprintln!("[boot] CPU Exception Level : EL{}", current_el());
     kprintln!("[boot] Console             : PL011 UART @ 0x0900_0000");
@@ -381,10 +382,26 @@ pub extern "C" fn kmain() -> ! {
         kprintln!("[boot] Trusted UI Framebuf : HEADLESS (run `make run-gui` for RAMFB window)");
     }
 
+    let mut virtio_kbd = VirtioKeyboard::probe_and_init();
+    if let Some(ref kbd) = virtio_kbd {
+        kprintln!("[boot] VirtIO Keyboard     : ACTIVE @ 0x{:08x} (press Y/N directly in GUI window!)", kbd.base);
+    } else {
+        kprintln!("[boot] VirtIO Keyboard     : NOT ATTACHED (using PL011 serial input only)");
+    }
+
     let mut sandbox = KernelSandbox::new("org.jojo-os.expense-agent", true);
     loop {
         print_menu(&sandbox);
-        let ch = Uart::read_byte();
+        let ch = loop {
+            if let Some(b) = Uart::try_read_byte() {
+                break b;
+            }
+            if let Some(ref mut kbd) = virtio_kbd {
+                if let Some(b) = kbd.poll_key() {
+                    break b;
+                }
+            }
+        };
         Uart::write_byte(ch);
         kprintln!();
 

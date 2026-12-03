@@ -22,10 +22,13 @@ impl Uart {
     }
 
     #[inline]
-    pub fn read_byte() -> u8 {
+    pub fn try_read_byte() -> Option<u8> {
         unsafe {
-            while (read_volatile(UART_FR as *const u32) & FR_RXFE) != 0 {}
-            (read_volatile(UART_DR as *const u32) & 0xff) as u8
+            if (read_volatile(UART_FR as *const u32) & FR_RXFE) != 0 {
+                None
+            } else {
+                Some((read_volatile(UART_DR as *const u32) & 0xff) as u8)
+            }
         }
     }
 }
