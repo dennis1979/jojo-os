@@ -5,6 +5,7 @@
 //! so no EL0 AI agent or OaaS slice can ever read, overlay, or spoof the Trusted UI.
 
 use core::arch::asm;
+use core::cell::UnsafeCell;
 use core::ptr::{read_volatile, write_volatile};
 
 const FW_CFG_BASE: usize = 0x0902_0000;
@@ -36,13 +37,14 @@ struct FwCfgDmaAccess {
 
 #[repr(C)]
 struct FwCfgFile {
-    size: u32, // big-endian
+    size: u32,   // big-endian
     select: u16, // big-endian
     reserved: u16,
     name: [u8; 56],
 }
 
-#[repr(C)]
+/// Must be packed to exactly 28 bytes to match QEMU's `QEMU_PACKED RAMFBCfg`.
+#[repr(C, packed)]
 struct RamfbCfg {
     addr: u64,   // big-endian
     fourcc: u32, // big-endian
@@ -52,6 +54,15 @@ struct RamfbCfg {
     stride: u32, // big-endian
 }
 
+struct SyncDmaAccess(UnsafeCell<FwCfgDmaAccess>);
+unsafe impl Sync for SyncDmaAccess {}
+
+static DMA_ACCESS: SyncDmaAccess = SyncDmaAccess(UnsafeCell::new(FwCfgDmaAccess {
+    control: 0,
+    length: 0,
+    address: 0,
+}));
+
 #[inline(always)]
 fn dsb_sy() {
     unsafe {
@@ -60,18 +71,18 @@ fn dsb_sy() {
 }
 
 unsafe fn fw_cfg_dma(control: u32, buf_ptr: *mut u8, len: u32) -> bool {
-    let access = FwCfgDmaAccess {
-        control: control.to_be(),
-        length: len.to_be(),
-        address: (buf_ptr as u64).to_be(),
-    };
-    let access_pa = (&access as *const FwCfgDmaAccess) as u64;
+    let access_ptr = DMA_ACCESS.0.get();
+    write_volatile(&mut (*access_ptr).control, control.to_be());
+    write_volatile(&mut (*access_ptr).length, len.to_be());
+    write_volatile(&mut (*access_ptr).address, (buf_ptr as u64).to_be());
     dsb_sy();
+
+    let access_pa = access_ptr as u64;
     write_volatile(FW_CFG_DMA as *mut u64, access_pa.to_be());
     dsb_sy();
 
     loop {
-        let ctl = u32::from_be(read_volatile(&access.control));
+        let ctl = u32::from_be(read_volatile(&(*access_ptr).control));
         if ctl == 0 {
             return true;
         }
@@ -96,7 +107,8 @@ fn find_ramfb_selector() -> Option<u16> {
 
         // Read file directory count via DMA
         let mut count_be: u32 = 0;
-        let ctl_dir = ((FW_CFG_FILE_DIR as u32) << 16) | FW_CFG_DMA_CTL_SELECT | FW_CFG_DMA_CTL_READ;
+        let ctl_dir =
+            ((FW_CFG_FILE_DIR as u32) << 16) | FW_CFG_DMA_CTL_SELECT | FW_CFG_DMA_CTL_READ;
         if !fw_cfg_dma(ctl_dir, (&mut count_be as *mut u32) as *mut u8, 4) {
             return None;
         }
@@ -144,6 +156,7 @@ impl Ramfb {
             height: (FB_HEIGHT as u32).to_be(),
             stride: (FB_STRIDE as u32).to_be(),
         };
+        debug_assert_eq!(core::mem::size_of::<RamfbCfg>(), 28);
 
         let ctl = ((selector as u32) << 16) | FW_CFG_DMA_CTL_SELECT | FW_CFG_DMA_CTL_WRITE;
         let ok = unsafe {
@@ -208,7 +221,13 @@ impl Ramfb {
     }
 
     /// Render an unforgeable EL1-protected Trusted UI Approval Card directly to RAMFB.
-    pub fn render_trusted_ui_card(&self, risk_banner: &str, syscall: &str, target: &str, status: &str) {
+    pub fn render_trusted_ui_card(
+        &self,
+        risk_banner: &str,
+        syscall: &str,
+        target: &str,
+        status: &str,
+    ) {
         // Backdrop
         self.clear(0x000f_172a);
 
