@@ -3,6 +3,7 @@
 
 mod arch;
 mod crypto;
+mod drivers;
 mod jojo_core;
 
 use core::arch::asm;
@@ -17,6 +18,7 @@ use arch::aarch64::exceptions::{
 use arch::aarch64::mmu::{init_mmu, AddressSpace};
 use arch::aarch64::uart::Uart;
 use crypto::ed25519_verify;
+use drivers::virtio_blk::VirtioBlk;
 use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 
 /// Simulated secret residing strictly inside EL1-only kernel Vault memory.
@@ -186,6 +188,33 @@ fn run_boot_selftest() {
     kprintln!("[boot] ALL HARDWARE DEFENSES VERIFIED (Ed25519 + EL0 SVC + Privilege Trap + Per-Slice TTBR0/ASID).");
 }
 
+fn verify_virtio_vault(disk: &mut VirtioBlk) {
+    let mut existing = [0u8; 512];
+    assert!(disk.read_sector(0, &mut existing).is_ok());
+    let magic = b"JOJO-VAULT-V05";
+    let prev_boots = if &existing[..magic.len()] == magic {
+        u32::from_le_bytes([existing[16], existing[17], existing[18], existing[19]])
+    } else {
+        0
+    };
+    let next_boots = prev_boots.wrapping_add(1);
+
+    let mut sector0 = [0u8; 512];
+    sector0[..magic.len()].copy_from_slice(magic);
+    sector0[16..20].copy_from_slice(&next_boots.to_le_bytes());
+    assert!(disk.write_sector(0, &sector0).is_ok());
+
+    let mut verify = [0u8; 512];
+    assert!(disk.read_sector(0, &mut verify).is_ok());
+    assert_eq!(&verify[..20], &sector0[..20]);
+    kprintln!(
+        "[boot] VirtIO Vault Disk   : VERIFIED @ 0x{:08x} ({} KiB, persistent boot #{})",
+        disk.base,
+        disk.capacity_sectors / 2,
+        next_boots
+    );
+}
+
 fn print_menu(sandbox: &KernelSandbox) {
     kprintln!();
     kprintln!("----------------------------------------------------------------");
@@ -201,6 +230,7 @@ fn print_menu(sandbox: &KernelSandbox) {
     kprintln!(" [8] run rogue EL0 privilege attack    [SCTLR_EL1 Trap]");
     kprintln!(" [9] run rogue EL0 Vault memory attack [MMU Data Abort]");
     kprintln!(" [a] run cross-slice SliceA->SliceB    [TTBR0/ASID Isolation]");
+    kprintln!(" [b] read VirtIO Vault superblock      [Persistent Disk I/O]");
     kprintln!(" [r] reset ephemeral sandbox");
     kprintln!(" [q] PSCI shutdown QEMU");
     kprint!("jojo-el1> ");
@@ -210,7 +240,7 @@ fn print_menu(sandbox: &KernelSandbox) {
 pub extern "C" fn kmain() -> ! {
     kprintln!();
     kprintln!("================================================================");
-    kprintln!("  JoJo Microkernel v0.4 (aarch64 / Ed25519 + Per-Slice TTBR0/ASID)");
+    kprintln!("  JoJo Microkernel v0.5 (aarch64 / TTBR0+ASID + VirtIO Vault Disk)");
     kprintln!("================================================================");
     kprintln!("[boot] CPU Exception Level : EL{}", current_el());
     kprintln!("[boot] Console             : PL011 UART @ 0x0900_0000");
@@ -222,6 +252,13 @@ pub extern "C" fn kmain() -> ! {
     kprintln!("[boot] Hardware MMU        : ENABLED (4 KiB W^X + Per-Slice TTBR0/ASID)");
 
     run_boot_selftest();
+
+    let mut vault_disk = VirtioBlk::probe_and_init();
+    if let Some(ref mut disk) = vault_disk {
+        verify_virtio_vault(disk);
+    } else {
+        kprintln!("[boot] VirtIO Vault Disk   : NOT ATTACHED (run via `make run` to attach vault.img)");
+    }
 
     let mut sandbox = KernelSandbox::new("org.jojo-os.expense-agent", true);
     loop {
@@ -284,6 +321,26 @@ pub extern "C" fn kmain() -> ! {
                     st
                 );
             }
+            b'b' | b'B' => {
+                if let Some(ref mut disk) = vault_disk {
+                    let mut buf = [0u8; 512];
+                    match disk.read_sector(0, &mut buf) {
+                        Ok(()) => {
+                            let boots = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
+                            let magic = core::str::from_utf8(&buf[..14]).unwrap_or("<invalid>");
+                            kprintln!(
+                                "  => Vault Disk sector 0: magic='{}', persistent_boots={}, capacity={} KiB",
+                                magic,
+                                boots,
+                                disk.capacity_sectors / 2
+                            );
+                        }
+                        Err(code) => kprintln!("  => VirtIO disk read error: status={}", code),
+                    }
+                } else {
+                    kprintln!("  => No VirtIO-Block disk attached.");
+                }
+            }
             b'r' | b'R' => {
                 sandbox.reset();
                 kprintln!("  => Ephemeral sandbox destroyed and recreated (CLEAN).");
@@ -292,7 +349,7 @@ pub extern "C" fn kmain() -> ! {
                 kprintln!("[kernel] Issuing PSCI SYSTEM_OFF...");
                 shutdown();
             }
-            _ => kprintln!("  => Unknown key. Press 1-9, a, r, or q."),
+            _ => kprintln!("  => Unknown key. Press 1-9, a, b, r, or q."),
         }
     }
 }
