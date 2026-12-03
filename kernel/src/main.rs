@@ -22,6 +22,7 @@ use arch::aarch64::exceptions::{
 use arch::aarch64::mmu::{init_mmu, AddressSpace};
 use arch::aarch64::uart::Uart;
 use crypto::ed25519_verify;
+use drivers::ramfb::{Ramfb, FB_ADDR};
 use drivers::virtio_blk::VirtioBlk;
 use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 use vault::{EncryptedVault, VaultError, MAX_PAYLOAD_LEN};
@@ -230,7 +231,15 @@ fn run_boot_selftest() {
         run_in_el0_with_space(AddressSpace::SliceA, el0_memory_read_probe, el0_stack_top(), slice_b_addr);
     assert_eq!(status4b, EL0_EXIT_MEMORY_FAULT);
 
-    kprintln!("[boot] ALL HARDWARE DEFENSES VERIFIED (Ed25519 + EL0 SVC + Privilege Trap + Per-Slice TTBR0/ASID).");
+    kprintln!(
+        "[boot] Test 4C: Rogue EL0 spoofing EL1-only Trusted UI framebuffer @ 0x{:08x}...",
+        FB_ADDR
+    );
+    let status4c =
+        run_in_el0_with_space(AddressSpace::SliceA, el0_memory_read_probe, el0_stack_top(), FB_ADDR);
+    assert_eq!(status4c, EL0_EXIT_MEMORY_FAULT);
+
+    kprintln!("[boot] ALL HARDWARE DEFENSES VERIFIED (Ed25519 + EL0 SVC + Privilege Trap + TTBR0/ASID + Trusted UI FB).");
 }
 
 fn verify_encrypted_vault(disk: &mut VirtioBlk) -> EncryptedVault {
@@ -318,6 +327,7 @@ fn print_menu(sandbox: &KernelSandbox) {
     kprintln!(" [b] decrypt & inspect Vault head      [AEAD Authenticated Read]");
     kprintln!(" [c] rollback Vault to prior snapshot  [Immutable Version Undo]");
     kprintln!(" [w] run signed Wasm 1.0 cartridge     [Ed25519 + Wasm VM]");
+    kprintln!(" [t] render EL1 Trusted UI card        [RAMFB 640x480 GUI]");
     kprintln!(" [r] reset ephemeral sandbox");
     kprintln!(" [q] PSCI shutdown QEMU");
     kprint!("jojo-el1> ");
@@ -327,7 +337,7 @@ fn print_menu(sandbox: &KernelSandbox) {
 pub extern "C" fn kmain() -> ! {
     kprintln!();
     kprintln!("================================================================");
-    kprintln!("  JoJo Microkernel v0.7 (aarch64 / Wasm 1.0 Signed Cartridges)");
+    kprintln!("  JoJo Microkernel v0.8 (aarch64 / RAMFB EL1 Trusted UI)");
     kprintln!("================================================================");
     kprintln!("[boot] CPU Exception Level : EL{}", current_el());
     kprintln!("[boot] Console             : PL011 UART @ 0x0900_0000");
@@ -350,6 +360,24 @@ pub extern "C" fn kmain() -> ! {
     };
 
     verify_wasm_cartridge();
+
+    let trusted_fb = Ramfb::probe_and_init();
+    if let Some(ref fb) = trusted_fb {
+        fb.render_trusted_ui_card(
+            "RISK: L2 EXTERNAL EGRESS",
+            "SYSCALL: NET.SEND_EXTERNAL",
+            "TO: ACCOUNTING@COMPANY.EXAMPLE",
+            "STATUS: AWAITING HUMAN APPROVAL",
+        );
+        kprintln!(
+            "[boot] Trusted UI Framebuf : ACTIVE @ 0x{:08x} ({}x{} XRGB8888, EL1-only MMU)",
+            fb.fb_addr,
+            fb.width,
+            fb.height
+        );
+    } else {
+        kprintln!("[boot] Trusted UI Framebuf : HEADLESS (run `make run-gui` for RAMFB window)");
+    }
 
     let mut sandbox = KernelSandbox::new("org.jojo-os.expense-agent", true);
     loop {
@@ -471,6 +499,19 @@ pub extern "C" fn kmain() -> ! {
                     Err(e) => kprintln!("  => Wasm cartridge rejected: {:?}", e),
                 }
             }
+            b't' | b'T' => {
+                if let Some(ref fb) = trusted_fb {
+                    fb.render_trusted_ui_card(
+                        "RISK: L2 TAINTED EGRESS GATE",
+                        "SYSCALL: NET.SEND_EXTERNAL",
+                        "TO: ATTACKER@MAIL.EXAMPLE",
+                        "TAINT: CONFIDENTIAL + UNTRUSTED",
+                    );
+                    kprintln!("  => Rendered live EL1 Trusted UI card to RAMFB (640x480).");
+                } else {
+                    kprintln!("  => Headless mode: restart with `make run-gui` to view RAMFB Trusted UI.");
+                }
+            }
             b'r' | b'R' => {
                 sandbox.reset();
                 kprintln!("  => Ephemeral sandbox destroyed and recreated (CLEAN).");
@@ -479,7 +520,7 @@ pub extern "C" fn kmain() -> ! {
                 kprintln!("[kernel] Issuing PSCI SYSTEM_OFF...");
                 shutdown();
             }
-            _ => kprintln!("  => Unknown key. Press 1-9, a-c, w, r, or q."),
+            _ => kprintln!("  => Unknown key. Press 1-9, a-c, w, t, r, or q."),
         }
     }
 }

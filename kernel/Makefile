@@ -2,7 +2,7 @@ KERNEL_ELF := target/aarch64-unknown-none/release/jojo-kernel
 VAULT_IMG  := vault.img
 QEMU       ?= qemu-system-aarch64
 
-.PHONY: build run size clean
+.PHONY: build run run-gui size clean
 
 build:
 	cargo build --release
@@ -12,6 +12,14 @@ $(VAULT_IMG):
 
 run: build $(VAULT_IMG)
 	$(QEMU) -M virt -cpu cortex-a72 -m 128M -nographic \
+		-global virtio-mmio.force-legacy=false \
+		-drive file=$(VAULT_IMG),if=none,format=raw,id=vault0 \
+		-device virtio-blk-device,drive=vault0 \
+		-kernel $(KERNEL_ELF)
+
+run-gui: build $(VAULT_IMG)
+	$(QEMU) -M virt -cpu cortex-a72 -m 128M -serial stdio \
+		-device ramfb \
 		-global virtio-mmio.force-legacy=false \
 		-drive file=$(VAULT_IMG),if=none,format=raw,id=vault0 \
 		-device virtio-blk-device,drive=vault0 \
