@@ -48,19 +48,24 @@ python3 -m prototype.cli_sim --demo
 python3 -m prototype.cli_sim
 ```
 
-### 3. 執行完整自動化測試套件（18 項測試）
+### 3. 執行地端優先意圖編譯器與政策預審 Dry-Run
+```bash
+python3 -m prototype.intent_compiler --demo
+```
+
+### 4. 執行完整自動化測試套件（23 項測試）
 ```bash
 python3 -m unittest discover -s prototype -v
 ```
 
-### 4. 在 QEMU 上裸機開機執行 ARM64 Rust `no_std` 微核心（v0.8）
+### 5. 在 QEMU 上裸機開機執行 ARM64 Rust `no_std` 微核心（v0.9）
 需先安裝 `qemu-system-aarch64`（`brew install qemu`）與 Rust 裸機目標（`rustup target add aarch64-unknown-none`）：
 
 ```bash
-# 無頭序列埠模式（EL0 SVC + MMU TTBR0/ASID + 加密快照 Vault + Wasm 1.0 數位卡匣）
+# 無頭序列埠模式（EL0 SVC + MMU TTBR0/ASID + 加密快照 Vault + Wasm 1.0 + VirtIO-Net）
 cd kernel && make run
 
-# 圖形視窗模式（啟動 EL1 專屬保護的 640x480 RAMFB Trusted UI 視窗）
+# 圖形視窗模式（啟動 EL1 專屬保護的 640x480 RAMFB Trusted UI 與 VirtIO 鍵盤）
 cd kernel && make run-gui
 ```
 
@@ -68,11 +73,11 @@ cd kernel && make run-gui
 
 ```text
 jojo-os/
-├── kernel/                                    # ARM64 (aarch64) Rust no_std 裸機微核心 (v0.8)
+├── kernel/                                    # ARM64 (aarch64) Rust no_std 裸機微核心 (v0.9)
 │   ├── Cargo.toml / Makefile / linker.ld      # 零依賴裸機建置與 QEMU virt 一鍵啟動
 │   └── src/
 │       ├── arch/aarch64/                      # boot.rs、exceptions.rs (EL0 SVC)、mmu.rs (TTBR0/ASID)、uart.rs
-│       ├── drivers/                           # virtio_blk.rs (VirtIO-MMIO v2)、ramfb.rs (EL1 Trusted UI)
+│       ├── drivers/                           # virtio_blk.rs、virtio_net.rs、virtio_input.rs、ramfb.rs (Trusted UI)
 │       ├── crypto.rs / aead.rs / vault.rs     # RFC 8032 Ed25519、RFC 8439 ChaCha20-Poly1305 加密快照 Vault
 │       ├── wasm_cartridge.rs                  # Ed25519 驗簽把關的 WebAssembly 1.0 數位卡匣直譯器
 │       └── jojo_core.rs / main.rs             # 零配置 Policy Gate、汙染追蹤與開機硬體自檢
@@ -103,7 +108,7 @@ jojo-os/
 * [x] **v0.1 概念驗證**：完成三階段 Architecture RFC、Capability Manifest 規格、確定性汙染追蹤閘門、無情第三者自動化審計原型與互動式 CLI 模擬器。
 * [x] **v0.2a 真實密碼學與透明日誌**：完成零依賴 RFC 8032 Ed25519 非對稱簽章驗證、審計節點公鑰環與不可竄改雜湊鏈透明日誌。
 * [x] **v0.2b–v0.8 ARM64 裸機微核心（`kernel/`）**：完成零依賴 Rust `no_std` ARM64 微核心（QEMU `virt`），涵蓋硬體 EL1/EL0 `SVC #0` 閘門、4 KiB W^X ＋ Per-Slice `TTBR0_EL1`/ASID 跨切片隔離、核心內建 RFC 8032 Ed25519 與 RFC 8439 ChaCha20-Poly1305 加密快照 Vault（VirtIO-Block）、Ed25519 簽章把關的 WebAssembly 1.0 數位卡匣，以及 EL1 專屬保護的 RAMFB Trusted UI。
-* [ ] **v0.9 VirtIO-Net 網路閘門與地端意圖編譯器**：補上受政策閘門控管的 VirtIO-Net 網路驅動，並串接地端小型 LLM 實作「自然語言 → Typed Action Plan → Dry-Run 差異預覽」管線。
+* [x] **v0.9 VirtIO 鍵盤／網路閘門與地端意圖編譯器**：完成 VirtIO 鍵盤 GUI 直控、VirtIO-Net 網卡層汙染防火牆，以及 `prototype/intent_compiler.py`（自然語言 → Typed Action Plan → 確定性政策 Dry-Run 差異預覽）。
 * [ ] **v1.0 實體硬體落地**：推進至 Raspberry Pi 5 與 ARM64 KVM MicroVM 實機開機。
 
 ## 參與貢獻

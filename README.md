@@ -48,19 +48,24 @@ Switch between the autonomous Expense Agent and the blind-mode OaaS Music Slice,
 python3 -m prototype.cli_sim
 ```
 
-### 3. Run the Automated Test Suite (18 Tests)
+### 3. Run the Local-First Intent Compiler & Policy Dry-Run
+```bash
+python3 -m prototype.intent_compiler --demo
+```
+
+### 4. Run the Automated Test Suite (23 Tests)
 ```bash
 python3 -m unittest discover -s prototype -v
 ```
 
-### 4. Boot the ARM64 Rust `no_std` Microkernel on QEMU (v0.8)
+### 5. Boot the ARM64 Rust `no_std` Microkernel on QEMU (v0.9)
 Requires `qemu-system-aarch64` (`brew install qemu`) and Rust `aarch64-unknown-none` (`rustup target add aarch64-unknown-none`):
 
 ```bash
-# Headless serial console (EL0 SVC + MMU TTBR0/ASID + Encrypted Vault + Wasm 1.0 VM)
+# Headless serial console (EL0 SVC + MMU TTBR0/ASID + Encrypted Vault + Wasm 1.0 VM + VirtIO-Net)
 cd kernel && make run
 
-# Graphical mode with EL1-protected 640x480 RAMFB Trusted UI window
+# Graphical mode with EL1-protected 640x480 RAMFB Trusted UI & VirtIO Keyboard
 cd kernel && make run-gui
 ```
 
@@ -68,11 +73,11 @@ cd kernel && make run-gui
 
 ```text
 jojo-os/
-├── kernel/                                    # ARM64 (aarch64) Rust no_std microkernel (v0.8)
+├── kernel/                                    # ARM64 (aarch64) Rust no_std microkernel (v0.9)
 │   ├── Cargo.toml / Makefile / linker.ld      # Zero-dep bare-metal build & QEMU virt runner
 │   └── src/
 │       ├── arch/aarch64/                      # boot.rs, exceptions.rs (EL0 SVC), mmu.rs (TTBR0/ASID), uart.rs
-│       ├── drivers/                           # virtio_blk.rs (VirtIO-MMIO v2), ramfb.rs (EL1 Trusted UI)
+│       ├── drivers/                           # virtio_blk.rs, virtio_net.rs, virtio_input.rs, ramfb.rs (Trusted UI)
 │       ├── crypto.rs / aead.rs / vault.rs     # RFC 8032 Ed25519, RFC 8439 ChaCha20-Poly1305 Snapshot Vault
 │       ├── wasm_cartridge.rs                  # Ed25519-gated WebAssembly 1.0 digital cartridge VM
 │       └── jojo_core.rs / main.rs             # Zero-alloc Policy Gate, Taint Tracking & boot self-tests
@@ -105,7 +110,7 @@ jojo-os/
 * [x] **v0.1 Concept & Prototype**: Three-stage Architecture RFC, Capability Manifest schema, deterministic taint-tracking policy gate, automated third-party auditor prototype, and interactive CLI simulator.
 * [x] **v0.2a Real Cryptography & Transparency Log**: Upgraded to zero-dependency RFC 8032 Ed25519 signatures, auditor public-key ring verification, and an append-only hash-chained Transparency Log.
 * [x] **v0.2b–v0.8 ARM64 Bare-Metal Microkernel (`kernel/`)**: Built a zero-dependency Rust `no_std` ARM64 microkernel on QEMU `virt` featuring hardware EL1/EL0 `SVC #0` gating, 4 KiB W^X + Per-Slice `TTBR0_EL1`/ASID isolation, in-kernel RFC 8032 Ed25519 & RFC 8439 ChaCha20-Poly1305 encrypted immutable-snapshot Vault on VirtIO-Block, Ed25519-signed WebAssembly 1.0 digital cartridges, and an EL1-only RAMFB Trusted UI renderer.
-* [ ] **v0.9 VirtIO-Net Egress Gate & Local-First Intent Compiler**: Add policy-gated VirtIO-Net networking and connect a local small LLM to compile natural language into Typed Action Plans with Dry-Run diffs.
+* [x] **v0.9 VirtIO-Input/Net Egress Gate & Local-First Intent Compiler**: Added VirtIO-Keyboard for direct GUI Trusted UI confirmation, VirtIO-Net with NIC-level Taint Gate egress firewall, and `prototype/intent_compiler.py` (Natural Language -> Typed Action Plan -> Deterministic Policy Dry-Run).
 * [ ] **v1.0 Hardware Bring-Up**: Bring up JoJo on Raspberry Pi 5 / ARM64 KVM MicroVMs.
 
 ## Contributing
