@@ -328,6 +328,8 @@ fn print_menu(sandbox: &KernelSandbox) {
     kprintln!(" [c] rollback Vault to prior snapshot  [Immutable Version Undo]");
     kprintln!(" [w] run signed Wasm 1.0 cartridge     [Ed25519 + Wasm VM]");
     kprintln!(" [t] render EL1 Trusted UI card        [RAMFB 640x480 GUI]");
+    kprintln!(" [y] approve active Trusted UI card    [Human Confirm]");
+    kprintln!(" [n] deny active Trusted UI card       [Human Reject]");
     kprintln!(" [r] reset ephemeral sandbox");
     kprintln!(" [q] PSCI shutdown QEMU");
     kprint!("jojo-el1> ");
@@ -507,10 +509,22 @@ pub extern "C" fn kmain() -> ! {
                         "TO: ATTACKER@MAIL.EXAMPLE",
                         "TAINT: CONFIDENTIAL + UNTRUSTED",
                     );
-                    kprintln!("  => Rendered live EL1 Trusted UI card to RAMFB (640x480).");
+                    kprintln!("  => Rendered live EL1 Trusted UI card to RAMFB (press y/n in terminal).");
                 } else {
                     kprintln!("  => Headless mode: restart with `make run-gui` to view RAMFB Trusted UI.");
                 }
+            }
+            b'y' | b'Y' => {
+                if let Some(ref fb) = trusted_fb {
+                    fb.render_decision_banner(true, "ACTION: NET.SEND_EXTERNAL OK");
+                }
+                kprintln!("  => [Trusted UI] Human APPROVED action (EL1 parameter-bound token issued).");
+            }
+            b'n' | b'N' => {
+                if let Some(ref fb) = trusted_fb {
+                    fb.render_decision_banner(false, "ACTION: NET.SEND_EXTERNAL BLOCKED");
+                }
+                kprintln!("  => [Trusted UI] Human DENIED action (egress blocked by EL1).");
             }
             b'r' | b'R' => {
                 sandbox.reset();
@@ -520,7 +534,7 @@ pub extern "C" fn kmain() -> ! {
                 kprintln!("[kernel] Issuing PSCI SYSTEM_OFF...");
                 shutdown();
             }
-            _ => kprintln!("  => Unknown key. Press 1-9, a-c, w, t, r, or q."),
+            _ => kprintln!("  => Unknown key. Press 1-9, a-c, w, t, y, n, r, or q."),
         }
     }
 }

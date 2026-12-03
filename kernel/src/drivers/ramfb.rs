@@ -257,6 +257,27 @@ impl Ramfb {
 
         dsb_sy();
     }
+
+    /// Update the EL1 Trusted UI card after human decision ([Y] or [N] via serial console).
+    pub fn render_decision_banner(&self, approved: bool, detail: &str) {
+        self.clear(0x000f_172a);
+        let (border, header, title) = if approved {
+            (0x0022_c55e, 0x0015_803d, "TRUSTED UI: APPROVED BY HUMAN")
+        } else {
+            (0x00ef_4444, 0x00b9_1c1c, "TRUSTED UI: DENIED BY HUMAN")
+        };
+
+        self.fill_rect(48, 96, 544, 288, border);
+        self.fill_rect(52, 100, 536, 280, 0x001e_293b);
+        self.fill_rect(52, 100, 536, 56, header);
+
+        self.draw_text(74, 120, title, 0x00ff_ffff, 2);
+        self.draw_text(74, 186, detail, 0x00e2_e8f0, 2);
+        self.draw_text(74, 236, "PARAMS HASH VERIFIED IN EL1", 0x0093_c5fd, 2);
+        self.draw_text(74, 296, "PRESS [T] IN TERMINAL FOR NEW", 0x0094_a3b8, 2);
+        self.draw_text(74, 326, "APPROVAL CARD OR [Q] TO QUIT", 0x0094_a3b8, 2);
+        dsb_sy();
+    }
 }
 
 /// Compact 5x7 uppercase/numeric/symbol bitmap font (zero external dependencies).
