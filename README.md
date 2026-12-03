@@ -53,20 +53,29 @@ python3 -m prototype.cli_sim
 python3 -m unittest discover -s prototype -v
 ```
 
-### 4. Boot the ARM64 Rust `no_std` Microkernel on QEMU
+### 4. Boot the ARM64 Rust `no_std` Microkernel on QEMU (v0.8)
 Requires `qemu-system-aarch64` (`brew install qemu`) and Rust `aarch64-unknown-none` (`rustup target add aarch64-unknown-none`):
 
 ```bash
+# Headless serial console (EL0 SVC + MMU TTBR0/ASID + Encrypted Vault + Wasm 1.0 VM)
 cd kernel && make run
+
+# Graphical mode with EL1-protected 640x480 RAMFB Trusted UI window
+cd kernel && make run-gui
 ```
 
 ## Repository Layout
 
 ```text
 jojo-os/
-├── kernel/                                    # Phase 1 ARM64 (aarch64) Rust no_std microkernel
+├── kernel/                                    # ARM64 (aarch64) Rust no_std microkernel (v0.8)
 │   ├── Cargo.toml / Makefile / linker.ld      # Zero-dep bare-metal build & QEMU virt runner
-│   └── src/                                   # arch/aarch64 (boot + PL011 UART) & jojo_core.rs
+│   └── src/
+│       ├── arch/aarch64/                      # boot.rs, exceptions.rs (EL0 SVC), mmu.rs (TTBR0/ASID), uart.rs
+│       ├── drivers/                           # virtio_blk.rs (VirtIO-MMIO v2), ramfb.rs (EL1 Trusted UI)
+│       ├── crypto.rs / aead.rs / vault.rs     # RFC 8032 Ed25519, RFC 8439 ChaCha20-Poly1305 Snapshot Vault
+│       ├── wasm_cartridge.rs                  # Ed25519-gated WebAssembly 1.0 digital cartridge VM
+│       └── jojo_core.rs / main.rs             # Zero-alloc Policy Gate, Taint Tracking & boot self-tests
 ├── docs/
 │   ├── architecture-rfc.md                    # Full Architecture RFC (English)
 │   └── architecture-rfc.zh-TW.md              # Full Architecture RFC (Traditional Chinese)
@@ -95,9 +104,9 @@ jojo-os/
 
 * [x] **v0.1 Concept & Prototype**: Three-stage Architecture RFC, Capability Manifest schema, deterministic taint-tracking policy gate, automated third-party auditor prototype, and interactive CLI simulator.
 * [x] **v0.2a Real Cryptography & Transparency Log**: Upgraded to zero-dependency RFC 8032 Ed25519 signatures, auditor public-key ring verification, and an append-only hash-chained Transparency Log.
-* [ ] **v0.2b Restricted Wasm Runtime**: Enforce capability isolation via WebAssembly (WASI) instead of Python AST.
-* [ ] **v0.3 Local-First Intent Compiler**: Connect a local small LLM to compile natural language into Typed Action Plans with deterministic policy pre-checks and Dry-Run diffs.
-* [ ] **v0.4 Lightweight OaaS Slice Runtime**: Prototype millisecond-boot read-only OaaS slices and scoped Vault mounts on MicroVM / minimal kernel environments.
+* [x] **v0.2b–v0.8 ARM64 Bare-Metal Microkernel (`kernel/`)**: Built a zero-dependency Rust `no_std` ARM64 microkernel on QEMU `virt` featuring hardware EL1/EL0 `SVC #0` gating, 4 KiB W^X + Per-Slice `TTBR0_EL1`/ASID isolation, in-kernel RFC 8032 Ed25519 & RFC 8439 ChaCha20-Poly1305 encrypted immutable-snapshot Vault on VirtIO-Block, Ed25519-signed WebAssembly 1.0 digital cartridges, and an EL1-only RAMFB Trusted UI renderer.
+* [ ] **v0.9 VirtIO-Net Egress Gate & Local-First Intent Compiler**: Add policy-gated VirtIO-Net networking and connect a local small LLM to compile natural language into Typed Action Plans with Dry-Run diffs.
+* [ ] **v1.0 Hardware Bring-Up**: Bring up JoJo on Raspberry Pi 5 / ARM64 KVM MicroVMs.
 
 ## Contributing
 

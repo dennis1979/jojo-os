@@ -60,7 +60,7 @@ fn dsb_sy() {
 }
 
 unsafe fn fw_cfg_dma(control: u32, buf_ptr: *mut u8, len: u32) -> bool {
-    let mut access = FwCfgDmaAccess {
+    let access = FwCfgDmaAccess {
         control: control.to_be(),
         length: len.to_be(),
         address: (buf_ptr as u64).to_be(),
