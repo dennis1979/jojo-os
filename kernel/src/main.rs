@@ -7,6 +7,7 @@ mod crypto;
 mod drivers;
 mod jojo_core;
 mod vault;
+mod wasm_cartridge;
 
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -24,6 +25,7 @@ use crypto::ed25519_verify;
 use drivers::virtio_blk::VirtioBlk;
 use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 use vault::{EncryptedVault, VaultError, MAX_PAYLOAD_LEN};
+use wasm_cartridge::{verify_and_run_cartridge, CartridgeError, SignedCartridge};
 
 /// Simulated secret residing strictly inside EL1-only kernel Vault memory.
 static KERNEL_VAULT_SECRET: u64 = 0xDEAD_BEEF_CAFE_BABE;
@@ -32,6 +34,27 @@ static KERNEL_VAULT_SECRET: u64 = 0xDEAD_BEEF_CAFE_BABE;
 static VAULT_MASTER_KEY: [u8; 32] = [
     0x4a, 0x6f, 0x4a, 0x6f, 0x5f, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x5f, 0x4d, 0x61, 0x73, 0x74, 0x65,
     0x72, 0x5f, 0x4b, 0x65, 0x79, 0x5f, 0x32, 0x30, 0x32, 0x36, 0x5f, 0x41, 0x45, 0x41, 0x44, 0x21,
+];
+
+/// Standard WebAssembly 1.0 binary (71 bytes): imports `jojo.syscall`, exports `run() -> i32`.
+const SIGNED_EXPENSE_WASM: [u8; 71] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0a, 0x02, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    0x60, 0x00, 0x01, 0x7f, 0x02, 0x10, 0x01, 0x04, 0x6a, 0x6f, 0x6a, 0x6f, 0x07, 0x73, 0x79, 0x73,
+    0x63, 0x61, 0x6c, 0x6c, 0x00, 0x00, 0x03, 0x02, 0x01, 0x01, 0x07, 0x07, 0x01, 0x03, 0x72, 0x75,
+    0x6e, 0x00, 0x01, 0x0a, 0x12, 0x01, 0x10, 0x00, 0x41, 0x01, 0x10, 0x00, 0x41, 0x02, 0x10, 0x00,
+    0x6a, 0x41, 0x03, 0x10, 0x00, 0x6a, 0x0b,
+];
+
+const AUDITOR_OPEN_SEC_PUB: [u8; 32] = [
+    0xf7, 0xfc, 0xd0, 0x3a, 0x08, 0xae, 0x8c, 0x32, 0x0d, 0xb0, 0x23, 0x1e, 0x9a, 0xe2, 0x36, 0x40,
+    0x3c, 0xe8, 0x83, 0x4a, 0x87, 0x91, 0xb8, 0x9e, 0x6d, 0x9a, 0x18, 0x4a, 0x6a, 0xe7, 0xaf, 0x28,
+];
+
+const SIGNED_EXPENSE_WASM_SIG: [u8; 64] = [
+    0x8f, 0xe4, 0x58, 0x3e, 0xe2, 0x86, 0x27, 0xd3, 0xdb, 0xca, 0x7a, 0x3f, 0xf7, 0xcf, 0xbb, 0x3c,
+    0xa6, 0x20, 0x3c, 0xdc, 0x2f, 0xfd, 0xb7, 0xbc, 0x32, 0xe0, 0xff, 0x9d, 0x99, 0x96, 0x54, 0x0b,
+    0x62, 0xba, 0x6a, 0x16, 0x77, 0xa9, 0x1a, 0x82, 0x8d, 0x14, 0x5d, 0xa4, 0x02, 0x6d, 0xc2, 0x3c,
+    0x12, 0x61, 0xf2, 0x1b, 0xaa, 0xb5, 0xb6, 0xf8, 0xac, 0xcf, 0x71, 0x84, 0x1f, 0xa4, 0x6a, 0x09,
 ];
 
 #[repr(align(4096))]
@@ -108,10 +131,6 @@ fn verify_crypto_primitives() {
     assert!(!ed25519_verify(&rfc_pub, b"tampered", &rfc_sig));
 
     // 2. Real attestation signed by `auditor.open-sec-alliance.org`
-    let auditor_pub: [u8; 32] = [
-        0xf7, 0xfc, 0xd0, 0x3a, 0x08, 0xae, 0x8c, 0x32, 0x0d, 0xb0, 0x23, 0x1e, 0x9a, 0xe2, 0x36, 0x40,
-        0x3c, 0xe8, 0x83, 0x4a, 0x87, 0x91, 0xb8, 0x9e, 0x6d, 0x9a, 0x18, 0x4a, 0x6a, 0xe7, 0xaf, 0x28,
-    ];
     let attestation_payload = b"org.jojo-os.el0-expense-agent|v0.1.0|BLIND_GATE+TAINT_GATE";
     let auditor_sig: [u8; 64] = [
         0xea, 0x65, 0x7e, 0x7a, 0x27, 0x19, 0xe6, 0x93, 0x40, 0xae, 0xe1, 0x30, 0xf3, 0xb3, 0x37, 0xbc,
@@ -119,11 +138,11 @@ fn verify_crypto_primitives() {
         0x98, 0xf2, 0xf3, 0xbd, 0x38, 0x43, 0x71, 0x3f, 0xdb, 0x0a, 0x2c, 0xad, 0x65, 0x24, 0x7c, 0x78,
         0x79, 0xd1, 0xb8, 0xf0, 0x8c, 0x37, 0xdd, 0xd7, 0xd2, 0xaf, 0x4a, 0x9c, 0x5d, 0x46, 0x05, 0x01,
     ];
-    assert!(ed25519_verify(&auditor_pub, attestation_payload, &auditor_sig));
+    assert!(ed25519_verify(&AUDITOR_OPEN_SEC_PUB, attestation_payload, &auditor_sig));
 
     let mut forged_sig = auditor_sig;
     forged_sig[0] ^= 0x01;
-    assert!(!ed25519_verify(&auditor_pub, attestation_payload, &forged_sig));
+    assert!(!ed25519_verify(&AUDITOR_OPEN_SEC_PUB, attestation_payload, &forged_sig));
 
     // 3. Official IETF RFC 8439 Section 2.8.2 ChaCha20-Poly1305 AEAD Test Vector
     let key: [u8; 32] = [
@@ -218,13 +237,11 @@ fn verify_encrypted_vault(disk: &mut VirtioBlk) -> EncryptedVault {
     let mut vault = EncryptedVault::mount(disk, VAULT_MASTER_KEY).expect("Vault mount failed");
     let mut buf = [0u8; MAX_PAYLOAD_LEN];
 
-    // Commit two immutable encrypted snapshots
     let msg_v1 = b"JoJo Vault Snapshot: clean expense draft ($500)";
     let v1 = vault.commit_snapshot(disk, msg_v1).expect("v1 commit failed");
     let msg_v2 = b"JoJo Vault Snapshot: updated draft ($750)";
     let v2 = vault.commit_snapshot(disk, msg_v2).expect("v2 commit failed");
 
-    // Verify v2 decrypts cleanly
     let n2 = vault.read_head(disk, &mut buf).expect("v2 read failed");
     assert_eq!(&buf[..n2], msg_v2);
 
@@ -238,12 +255,49 @@ fn verify_encrypted_vault(disk: &mut VirtioBlk) -> EncryptedVault {
     assert_eq!(&buf[..n1], msg_v1);
 
     kprintln!(
-        "[boot] Encrypted Vault     : VERIFIED @ 0x{:08x} (boot #{}, head=v{}, tamper caught + instant rollback OK)",
+        "[boot] Encrypted Vault     : VERIFIED @ 0x{:08x} ({} KiB, boot #{}, head=v{}, tamper caught + rollback OK)",
         disk.base,
+        disk.capacity_sectors / 2,
         vault.superblock.boot_count,
         vault.superblock.head_version
     );
     vault
+}
+
+fn verify_wasm_cartridge() {
+    // 1. Reject 1-bit tampered Wasm cartridge BEFORE parsing any opcode
+    let mut tampered = SIGNED_EXPENSE_WASM;
+    tampered[60] ^= 0x01;
+    let bad_cart = SignedCartridge {
+        id: "org.jojo-os.wasm-tampered",
+        allow_network: true,
+        wasm_bytes: &tampered,
+        auditor_pub: AUDITOR_OPEN_SEC_PUB,
+        signature: SIGNED_EXPENSE_WASM_SIG,
+    };
+    assert_eq!(
+        verify_and_run_cartridge(&bad_cart),
+        Err(CartridgeError::InvalidSignature)
+    );
+
+    // 2. Verify & execute authentic Ed25519-signed Wasm 1.0 cartridge
+    kprintln!("[boot] Test 5: Loading Ed25519-signed WebAssembly 1.0 cartridge (71 bytes)...");
+    let good_cart = SignedCartridge {
+        id: "org.jojo-os.wasm-expense-cartridge",
+        allow_network: true,
+        wasm_bytes: &SIGNED_EXPENSE_WASM,
+        auditor_pub: AUDITOR_OPEN_SEC_PUB,
+        signature: SIGNED_EXPENSE_WASM_SIG,
+    };
+    let res = verify_and_run_cartridge(&good_cart).expect("valid Wasm cartridge failed");
+    assert_eq!(res.return_value, -1); // 0 (allow) + 0 (allow) + -1 (TAINT_EXFILTRATION_BLOCKED)
+    assert!(res.final_taint.is_exfiltration_risk());
+    kprintln!(
+        "[boot] Wasm Cartridge Gate : VERIFIED (Ed25519 + Wasm 1.0 VM, {} ops, return={}, taint={})",
+        res.steps_executed,
+        res.return_value,
+        res.final_taint.status_label()
+    );
 }
 
 fn print_menu(sandbox: &KernelSandbox) {
@@ -263,6 +317,7 @@ fn print_menu(sandbox: &KernelSandbox) {
     kprintln!(" [a] run cross-slice SliceA->SliceB    [TTBR0/ASID Isolation]");
     kprintln!(" [b] decrypt & inspect Vault head      [AEAD Authenticated Read]");
     kprintln!(" [c] rollback Vault to prior snapshot  [Immutable Version Undo]");
+    kprintln!(" [w] run signed Wasm 1.0 cartridge     [Ed25519 + Wasm VM]");
     kprintln!(" [r] reset ephemeral sandbox");
     kprintln!(" [q] PSCI shutdown QEMU");
     kprint!("jojo-el1> ");
@@ -272,7 +327,7 @@ fn print_menu(sandbox: &KernelSandbox) {
 pub extern "C" fn kmain() -> ! {
     kprintln!();
     kprintln!("================================================================");
-    kprintln!("  JoJo Microkernel v0.6 (aarch64 / Encrypted Snapshot Vault)");
+    kprintln!("  JoJo Microkernel v0.7 (aarch64 / Wasm 1.0 Signed Cartridges)");
     kprintln!("================================================================");
     kprintln!("[boot] CPU Exception Level : EL{}", current_el());
     kprintln!("[boot] Console             : PL011 UART @ 0x0900_0000");
@@ -293,6 +348,8 @@ pub extern "C" fn kmain() -> ! {
             None
         }
     };
+
+    verify_wasm_cartridge();
 
     let mut sandbox = KernelSandbox::new("org.jojo-os.expense-agent", true);
     loop {
@@ -396,6 +453,24 @@ pub extern "C" fn kmain() -> ! {
                     kprintln!("  => No VirtIO Vault disk attached.");
                 }
             }
+            b'w' | b'W' => {
+                let cart = SignedCartridge {
+                    id: "org.jojo-os.wasm-expense-cartridge",
+                    allow_network: true,
+                    wasm_bytes: &SIGNED_EXPENSE_WASM,
+                    auditor_pub: AUDITOR_OPEN_SEC_PUB,
+                    signature: SIGNED_EXPENSE_WASM_SIG,
+                };
+                match verify_and_run_cartridge(&cart) {
+                    Ok(res) => kprintln!(
+                        "  => Wasm cartridge finished: return={}, ops={}, taint={}",
+                        res.return_value,
+                        res.steps_executed,
+                        res.final_taint.status_label()
+                    ),
+                    Err(e) => kprintln!("  => Wasm cartridge rejected: {:?}", e),
+                }
+            }
             b'r' | b'R' => {
                 sandbox.reset();
                 kprintln!("  => Ephemeral sandbox destroyed and recreated (CLEAN).");
@@ -404,7 +479,7 @@ pub extern "C" fn kmain() -> ! {
                 kprintln!("[kernel] Issuing PSCI SYSTEM_OFF...");
                 shutdown();
             }
-            _ => kprintln!("  => Unknown key. Press 1-9, a-c, r, or q."),
+            _ => kprintln!("  => Unknown key. Press 1-9, a-c, w, r, or q."),
         }
     }
 }

@@ -39,7 +39,7 @@ pub enum Decision {
     Deny(&'static str),
 }
 
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaintState {
     pub has_confidential: bool,
     pub has_untrusted: bool,
