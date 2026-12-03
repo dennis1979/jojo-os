@@ -1,14 +1,17 @@
 #![no_std]
 #![no_main]
 
+mod aead;
 mod arch;
 mod crypto;
 mod drivers;
 mod jojo_core;
+mod vault;
 
 use core::arch::asm;
 use core::panic::PanicInfo;
 
+use aead::{open_in_place, seal_in_place};
 use arch::aarch64::boot::{current_el, shutdown};
 use arch::aarch64::exceptions::{
     el0_syscall, init_exceptions, run_in_el0, run_in_el0_with_space, EL0_EXIT_MEMORY_FAULT,
@@ -20,9 +23,16 @@ use arch::aarch64::uart::Uart;
 use crypto::ed25519_verify;
 use drivers::virtio_blk::VirtioBlk;
 use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
+use vault::{EncryptedVault, VaultError, MAX_PAYLOAD_LEN};
 
 /// Simulated secret residing strictly inside EL1-only kernel Vault memory.
 static KERNEL_VAULT_SECRET: u64 = 0xDEAD_BEEF_CAFE_BABE;
+
+/// EL1-only Vault master key (never mapped to EL0 address spaces).
+static VAULT_MASTER_KEY: [u8; 32] = [
+    0x4a, 0x6f, 0x4a, 0x6f, 0x5f, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x5f, 0x4d, 0x61, 0x73, 0x74, 0x65,
+    0x72, 0x5f, 0x4b, 0x65, 0x79, 0x5f, 0x32, 0x30, 0x32, 0x36, 0x5f, 0x41, 0x45, 0x41, 0x44, 0x21,
+];
 
 #[repr(align(4096))]
 #[allow(dead_code)]
@@ -82,8 +92,8 @@ extern "C" fn el0_memory_read_probe(target_addr: usize) -> ! {
     loop {}
 }
 
-fn verify_auditor_chain() {
-    // 1. Official IETF RFC 8032 Section 7.1 Test Vector 1 (empty message)
+fn verify_crypto_primitives() {
+    // 1. Official IETF RFC 8032 Section 7.1 Ed25519 Test Vector 1
     let rfc_pub: [u8; 32] = [
         0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
         0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
@@ -97,7 +107,7 @@ fn verify_auditor_chain() {
     assert!(ed25519_verify(&rfc_pub, b"", &rfc_sig));
     assert!(!ed25519_verify(&rfc_pub, b"tampered", &rfc_sig));
 
-    // 2. Verify real attestation signed by `auditor.open-sec-alliance.org` from prototype/crypto.py
+    // 2. Real attestation signed by `auditor.open-sec-alliance.org`
     let auditor_pub: [u8; 32] = [
         0xf7, 0xfc, 0xd0, 0x3a, 0x08, 0xae, 0x8c, 0x32, 0x0d, 0xb0, 0x23, 0x1e, 0x9a, 0xe2, 0x36, 0x40,
         0x3c, 0xe8, 0x83, 0x4a, 0x87, 0x91, 0xb8, 0x9e, 0x6d, 0x9a, 0x18, 0x4a, 0x6a, 0xe7, 0xaf, 0x28,
@@ -111,16 +121,32 @@ fn verify_auditor_chain() {
     ];
     assert!(ed25519_verify(&auditor_pub, attestation_payload, &auditor_sig));
 
-    // 3. Reject forged attestation
     let mut forged_sig = auditor_sig;
     forged_sig[0] ^= 0x01;
     assert!(!ed25519_verify(&auditor_pub, attestation_payload, &forged_sig));
 
-    kprintln!("[boot] Ed25519 Gate      : VERIFIED (RFC 8032 + auditor.open-sec-alliance.org)");
+    // 3. Official IETF RFC 8439 Section 2.8.2 ChaCha20-Poly1305 AEAD Test Vector
+    let key: [u8; 32] = [
+        0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
+        0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f,
+    ];
+    let nonce: [u8; 12] = [0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47];
+    let aad: [u8; 12] = [0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7];
+    let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    let expected_tag: [u8; 16] = [
+        0x1a, 0xe1, 0x0b, 0x59, 0x4f, 0x09, 0xe2, 0x6a, 0x7e, 0x90, 0x2e, 0xcb, 0xd0, 0x60, 0x06, 0x91,
+    ];
+    let mut buf = *plaintext;
+    let tag = seal_in_place(&key, &nonce, &aad, &mut buf);
+    assert_eq!(tag, expected_tag);
+    assert!(open_in_place(&key, &nonce, &aad, &mut buf, &tag));
+    assert_eq!(&buf, plaintext);
+
+    kprintln!("[boot] Crypto Primitives   : VERIFIED (RFC 8032 Ed25519 + RFC 8439 ChaCha20-Poly1305)");
 }
 
 fn run_boot_selftest() {
-    verify_auditor_chain();
+    verify_crypto_primitives();
     kprintln!("[boot] Running EL1 unit self-test...");
 
     let mut agent = KernelSandbox::new("org.jojo-os.expense-agent", true);
@@ -188,31 +214,36 @@ fn run_boot_selftest() {
     kprintln!("[boot] ALL HARDWARE DEFENSES VERIFIED (Ed25519 + EL0 SVC + Privilege Trap + Per-Slice TTBR0/ASID).");
 }
 
-fn verify_virtio_vault(disk: &mut VirtioBlk) {
-    let mut existing = [0u8; 512];
-    assert!(disk.read_sector(0, &mut existing).is_ok());
-    let magic = b"JOJO-VAULT-V05";
-    let prev_boots = if &existing[..magic.len()] == magic {
-        u32::from_le_bytes([existing[16], existing[17], existing[18], existing[19]])
-    } else {
-        0
-    };
-    let next_boots = prev_boots.wrapping_add(1);
+fn verify_encrypted_vault(disk: &mut VirtioBlk) -> EncryptedVault {
+    let mut vault = EncryptedVault::mount(disk, VAULT_MASTER_KEY).expect("Vault mount failed");
+    let mut buf = [0u8; MAX_PAYLOAD_LEN];
 
-    let mut sector0 = [0u8; 512];
-    sector0[..magic.len()].copy_from_slice(magic);
-    sector0[16..20].copy_from_slice(&next_boots.to_le_bytes());
-    assert!(disk.write_sector(0, &sector0).is_ok());
+    // Commit two immutable encrypted snapshots
+    let msg_v1 = b"JoJo Vault Snapshot: clean expense draft ($500)";
+    let v1 = vault.commit_snapshot(disk, msg_v1).expect("v1 commit failed");
+    let msg_v2 = b"JoJo Vault Snapshot: updated draft ($750)";
+    let v2 = vault.commit_snapshot(disk, msg_v2).expect("v2 commit failed");
 
-    let mut verify = [0u8; 512];
-    assert!(disk.read_sector(0, &mut verify).is_ok());
-    assert_eq!(&verify[..20], &sector0[..20]);
+    // Verify v2 decrypts cleanly
+    let n2 = vault.read_head(disk, &mut buf).expect("v2 read failed");
+    assert_eq!(&buf[..n2], msg_v2);
+
+    // Simulate 1-bit disk corruption on v2 -> Poly1305 must reject!
+    vault.simulate_disk_tamper(disk, v2).expect("tamper sim failed");
+    assert_eq!(vault.read_snapshot(disk, v2, &mut buf), Err(VaultError::AuthTagMismatch));
+
+    // Instant rollback to immutable v1 -> clean recovery!
+    vault.rollback_to(disk, v1).expect("rollback to v1 failed");
+    let n1 = vault.read_head(disk, &mut buf).expect("v1 read after rollback failed");
+    assert_eq!(&buf[..n1], msg_v1);
+
     kprintln!(
-        "[boot] VirtIO Vault Disk   : VERIFIED @ 0x{:08x} ({} KiB, persistent boot #{})",
+        "[boot] Encrypted Vault     : VERIFIED @ 0x{:08x} (boot #{}, head=v{}, tamper caught + instant rollback OK)",
         disk.base,
-        disk.capacity_sectors / 2,
-        next_boots
+        vault.superblock.boot_count,
+        vault.superblock.head_version
     );
+    vault
 }
 
 fn print_menu(sandbox: &KernelSandbox) {
@@ -223,14 +254,15 @@ fn print_menu(sandbox: &KernelSandbox) {
     kprintln!(" [1] vault.read (confidential)         [L0]");
     kprintln!(" [2] net.fetch_untrusted (injection)   [L0]");
     kprintln!(" [3] net.send_external (egress)        [L2 / Taint Gate]");
-    kprintln!(" [4] vault.write (draft)               [L1 / Auto-Snapshot]");
+    kprintln!(" [4] vault.write (encrypted snapshot)  [L1 / ChaCha20-Poly1305]");
     kprintln!(" [5] butler.observe_screen (blind)     [Visibility Gate]");
     kprintln!(" [6] finance.transfer                  [L3 / Hardware Gate]");
     kprintln!(" [7] run real EL0 sandbox via SVC #0   [Hardware EL0->EL1]");
     kprintln!(" [8] run rogue EL0 privilege attack    [SCTLR_EL1 Trap]");
     kprintln!(" [9] run rogue EL0 Vault memory attack [MMU Data Abort]");
     kprintln!(" [a] run cross-slice SliceA->SliceB    [TTBR0/ASID Isolation]");
-    kprintln!(" [b] read VirtIO Vault superblock      [Persistent Disk I/O]");
+    kprintln!(" [b] decrypt & inspect Vault head      [AEAD Authenticated Read]");
+    kprintln!(" [c] rollback Vault to prior snapshot  [Immutable Version Undo]");
     kprintln!(" [r] reset ephemeral sandbox");
     kprintln!(" [q] PSCI shutdown QEMU");
     kprint!("jojo-el1> ");
@@ -240,7 +272,7 @@ fn print_menu(sandbox: &KernelSandbox) {
 pub extern "C" fn kmain() -> ! {
     kprintln!();
     kprintln!("================================================================");
-    kprintln!("  JoJo Microkernel v0.5 (aarch64 / TTBR0+ASID + VirtIO Vault Disk)");
+    kprintln!("  JoJo Microkernel v0.6 (aarch64 / Encrypted Snapshot Vault)");
     kprintln!("================================================================");
     kprintln!("[boot] CPU Exception Level : EL{}", current_el());
     kprintln!("[boot] Console             : PL011 UART @ 0x0900_0000");
@@ -254,11 +286,13 @@ pub extern "C" fn kmain() -> ! {
     run_boot_selftest();
 
     let mut vault_disk = VirtioBlk::probe_and_init();
-    if let Some(ref mut disk) = vault_disk {
-        verify_virtio_vault(disk);
-    } else {
-        kprintln!("[boot] VirtIO Vault Disk   : NOT ATTACHED (run via `make run` to attach vault.img)");
-    }
+    let mut vault_state = match vault_disk {
+        Some(ref mut disk) => Some(verify_encrypted_vault(disk)),
+        None => {
+            kprintln!("[boot] Encrypted Vault     : NOT ATTACHED (run via `make run` to attach vault.img)");
+            None
+        }
+    };
 
     let mut sandbox = KernelSandbox::new("org.jojo-os.expense-agent", true);
     loop {
@@ -283,6 +317,12 @@ pub extern "C" fn kmain() -> ! {
             b'4' => {
                 let (risk, dec) = sandbox.evaluate(Syscall::VaultWriteReversible);
                 kprintln!("  => [{:?}] {:?}", risk, dec);
+                if let (Some(ref mut disk), Some(ref mut v)) = (&mut vault_disk, &mut vault_state) {
+                    match v.commit_snapshot(disk, b"Interactive L1 Vault Snapshot (sealed by EL1)") {
+                        Ok(ver) => kprintln!("  => Sealed encrypted snapshot v{} to VirtIO disk.", ver),
+                        Err(e) => kprintln!("  => Vault commit error: {:?}", e),
+                    }
+                }
             }
             b'5' => {
                 let (risk, dec) = sandbox.evaluate(Syscall::ButlerObserveScreen {
@@ -322,23 +362,38 @@ pub extern "C" fn kmain() -> ! {
                 );
             }
             b'b' | b'B' => {
-                if let Some(ref mut disk) = vault_disk {
-                    let mut buf = [0u8; 512];
-                    match disk.read_sector(0, &mut buf) {
-                        Ok(()) => {
-                            let boots = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]);
-                            let magic = core::str::from_utf8(&buf[..14]).unwrap_or("<invalid>");
+                if let (Some(ref mut disk), Some(ref v)) = (&mut vault_disk, &vault_state) {
+                    let mut buf = [0u8; MAX_PAYLOAD_LEN];
+                    match v.read_head(disk, &mut buf) {
+                        Ok(n) => {
+                            let text = core::str::from_utf8(&buf[..n]).unwrap_or("<binary>");
                             kprintln!(
-                                "  => Vault Disk sector 0: magic='{}', persistent_boots={}, capacity={} KiB",
-                                magic,
-                                boots,
-                                disk.capacity_sectors / 2
+                                "  => Vault head=v{} (total={}, boot #{}): \"{}\"",
+                                v.superblock.head_version,
+                                v.superblock.total_snapshots,
+                                v.superblock.boot_count,
+                                text
                             );
                         }
-                        Err(code) => kprintln!("  => VirtIO disk read error: status={}", code),
+                        Err(e) => kprintln!("  => Vault read error: {:?}", e),
                     }
                 } else {
-                    kprintln!("  => No VirtIO-Block disk attached.");
+                    kprintln!("  => No VirtIO Vault disk attached.");
+                }
+            }
+            b'c' | b'C' => {
+                if let (Some(ref mut disk), Some(ref mut v)) = (&mut vault_disk, &mut vault_state) {
+                    if v.superblock.head_version > 1 {
+                        let target = v.superblock.head_version - 1;
+                        match v.rollback_to(disk, target) {
+                            Ok(()) => kprintln!("  => Rolled back Vault head to immutable v{}.", target),
+                            Err(e) => kprintln!("  => Rollback rejected (target v{}): {:?}", target, e),
+                        }
+                    } else {
+                        kprintln!("  => Already at earliest snapshot v{}.", v.superblock.head_version);
+                    }
+                } else {
+                    kprintln!("  => No VirtIO Vault disk attached.");
                 }
             }
             b'r' | b'R' => {
@@ -349,7 +404,7 @@ pub extern "C" fn kmain() -> ! {
                 kprintln!("[kernel] Issuing PSCI SYSTEM_OFF...");
                 shutdown();
             }
-            _ => kprintln!("  => Unknown key. Press 1-9, a, b, r, or q."),
+            _ => kprintln!("  => Unknown key. Press 1-9, a-c, r, or q."),
         }
     }
 }
