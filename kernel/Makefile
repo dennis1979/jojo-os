@@ -15,6 +15,8 @@ run: build $(VAULT_IMG)
 		-global virtio-mmio.force-legacy=false \
 		-drive file=$(VAULT_IMG),if=none,format=raw,id=vault0 \
 		-device virtio-blk-device,drive=vault0 \
+		-netdev user,id=net0 \
+		-device virtio-net-device,netdev=net0 \
 		-kernel $(KERNEL_ELF)
 
 run-gui: build $(VAULT_IMG)
@@ -25,6 +27,8 @@ run-gui: build $(VAULT_IMG)
 		-global virtio-mmio.force-legacy=false \
 		-drive file=$(VAULT_IMG),if=none,format=raw,id=vault0 \
 		-device virtio-blk-device,drive=vault0 \
+		-netdev user,id=net0 \
+		-device virtio-net-device,netdev=net0 \
 		-kernel $(KERNEL_ELF)
 
 size: build

@@ -25,6 +25,7 @@ use crypto::ed25519_verify;
 use drivers::ramfb::{Ramfb, FB_ADDR};
 use drivers::virtio_blk::VirtioBlk;
 use drivers::virtio_input::VirtioKeyboard;
+use drivers::virtio_net::{NetError, VirtioNet};
 use jojo_core::{Decision, KernelSandbox, Syscall, VisibilityTier};
 use vault::{EncryptedVault, VaultError, MAX_PAYLOAD_LEN};
 use wasm_cartridge::{verify_and_run_cartridge, CartridgeError, SignedCartridge};
@@ -310,6 +311,50 @@ fn verify_wasm_cartridge() {
     );
 }
 
+fn verify_virtio_net(net: &mut VirtioNet) {
+    // 1. Clean sandbox transmits real ARP Request to QEMU SLIRP gateway (10.0.2.2)
+    let clean = KernelSandbox::new("org.jojo-os.net-probe", true);
+    let arp_req = net.build_arp_request([10, 0, 2, 2]);
+    assert_eq!(net.send_gated_frame(&clean, &arp_req), Ok(()));
+
+    // Poll briefly for real ARP Reply from QEMU virtual router
+    let mut rx_buf = [0u8; 128];
+    let mut gw_mac: Option<[u8; 6]> = None;
+    for _ in 0..200_000 {
+        if let Some(n) = net.poll_rx(&mut rx_buf) {
+            if n >= 42 && rx_buf[12] == 0x08 && rx_buf[13] == 0x06 && rx_buf[20] == 0x00 && rx_buf[21] == 0x02 {
+                let mut mac = [0u8; 6];
+                mac.copy_from_slice(&rx_buf[22..28]);
+                gw_mac = Some(mac);
+                break;
+            }
+        }
+    }
+
+    // 2. Tainted sandbox attempting egress MUST be blocked inside the NIC driver before TX!
+    let mut tainted = KernelSandbox::new("org.jojo-os.tainted-agent", true);
+    let _ = tainted.evaluate(Syscall::VaultReadConfidential);
+    let _ = tainted.evaluate(Syscall::NetFetchUntrusted);
+    assert_eq!(
+        net.send_gated_frame(&tainted, &arp_req),
+        Err(NetError::TaintExfiltrationBlocked)
+    );
+
+    match gw_mac {
+        Some(m) => kprintln!(
+            "[boot] VirtIO Net Gate     : VERIFIED @ 0x{:08x} (MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, GW ARP {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, tainted TX blocked)",
+            net.base,
+            net.mac[0], net.mac[1], net.mac[2], net.mac[3], net.mac[4], net.mac[5],
+            m[0], m[1], m[2], m[3], m[4], m[5]
+        ),
+        None => kprintln!(
+            "[boot] VirtIO Net Gate     : VERIFIED @ 0x{:08x} (MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, TX ok, tainted TX blocked)",
+            net.base,
+            net.mac[0], net.mac[1], net.mac[2], net.mac[3], net.mac[4], net.mac[5]
+        ),
+    }
+}
+
 fn print_menu(sandbox: &KernelSandbox) {
     kprintln!();
     kprintln!("----------------------------------------------------------------");
@@ -328,6 +373,7 @@ fn print_menu(sandbox: &KernelSandbox) {
     kprintln!(" [b] decrypt & inspect Vault head      [AEAD Authenticated Read]");
     kprintln!(" [c] rollback Vault to prior snapshot  [Immutable Version Undo]");
     kprintln!(" [w] run signed Wasm 1.0 cartridge     [Ed25519 + Wasm VM]");
+    kprintln!(" [e] send gated VirtIO-Net ARP packet  [NIC Taint Firewall]");
     kprintln!(" [t] render EL1 Trusted UI card        [RAMFB 640x480 GUI]");
     kprintln!(" [y] approve active Trusted UI card    [Human Confirm]");
     kprintln!(" [n] deny active Trusted UI card       [Human Reject]");
@@ -340,7 +386,7 @@ fn print_menu(sandbox: &KernelSandbox) {
 pub extern "C" fn kmain() -> ! {
     kprintln!();
     kprintln!("================================================================");
-    kprintln!("  JoJo Microkernel v0.9a (aarch64 / RAMFB + VirtIO Keyboard)");
+    kprintln!("  JoJo Microkernel v0.9b (aarch64 / Policy-Gated VirtIO-Net)");
     kprintln!("================================================================");
     kprintln!("[boot] CPU Exception Level : EL{}", current_el());
     kprintln!("[boot] Console             : PL011 UART @ 0x0900_0000");
@@ -387,6 +433,13 @@ pub extern "C" fn kmain() -> ! {
         kprintln!("[boot] VirtIO Keyboard     : ACTIVE @ 0x{:08x} (press Y/N directly in GUI window!)", kbd.base);
     } else {
         kprintln!("[boot] VirtIO Keyboard     : NOT ATTACHED (using PL011 serial input only)");
+    }
+
+    let mut virtio_net = VirtioNet::probe_and_init();
+    if let Some(ref mut net) = virtio_net {
+        verify_virtio_net(net);
+    } else {
+        kprintln!("[boot] VirtIO Net Gate     : NOT ATTACHED");
     }
 
     let mut sandbox = KernelSandbox::new("org.jojo-os.expense-agent", true);
@@ -516,6 +569,26 @@ pub extern "C" fn kmain() -> ! {
                         res.final_taint.status_label()
                     ),
                     Err(e) => kprintln!("  => Wasm cartridge rejected: {:?}", e),
+                }
+            }
+            b'e' | b'E' => {
+                if let Some(ref mut net) = virtio_net {
+                    let arp = net.build_arp_request([10, 0, 2, 2]);
+                    match net.send_gated_frame(&sandbox, &arp) {
+                        Ok(()) => kprintln!(
+                            "  => [VirtIO-Net] Transmitted 42-byte ARP frame (tx={}, blocked={}).",
+                            net.tx_packets,
+                            net.blocked_packets
+                        ),
+                        Err(e) => kprintln!(
+                            "  => [VirtIO-Net] EGRESS BLOCKED AT NIC: {:?} (tx={}, blocked={}).",
+                            e,
+                            net.tx_packets,
+                            net.blocked_packets
+                        ),
+                    }
+                } else {
+                    kprintln!("  => No VirtIO-Net device attached.");
                 }
             }
             b't' | b'T' => {
